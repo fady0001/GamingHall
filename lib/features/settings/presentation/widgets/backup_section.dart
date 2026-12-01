@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/backup/backup_service.dart';
+import '../../../../core/security/edition.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/dimensions.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -157,6 +158,9 @@ class _BackupSectionState extends State<BackupSection> {
 
   @override
   Widget build(BuildContext context) {
+    // النسخ التلقائي والأرشفة الشهرية: النسخة 3 فقط. النسخ 1 و2 يدوي فقط.
+    final auto = Edition.hasAutoBackup;
+    final archive = Edition.hasArchive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -168,22 +172,27 @@ class _BackupSectionState extends State<BackupSection> {
         ),
         const SizedBox(height: 4),
         Text(
-          'يُؤخذ نسخ تلقائي كل 24 ساعة ويُحتفظ بآخر 30 نسخة في:\n${_folder ?? '...'}',
+          auto
+              ? 'يُؤخذ نسخ تلقائي كل 24 ساعة ويُحتفظ بآخر 30 نسخة في:\n${_folder ?? '...'}'
+              : 'النسخ الاحتياطي يدوي: خذ نسخة بانتظام (مثلًا نهاية كل يوم عمل). '
+                  'مجلد النسخ:\n${_folder ?? '...'}',
           textDirection: TextDirection.ltr,
           style: AppTextStyles.bodySmall(),
         ),
-        const SizedBox(height: Dimensions.spaceS),
-        Text(
-          _lastArchive == null
-              ? 'الأرشيف: لم تتم أي أرشفة بعد.'
-              : 'آخر أرشفة: ${formatDateTime(_lastArchive!)}',
-          style: AppTextStyles.bodyLarge(),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'تُحفظ نسخة أرشيف كاملة تلقائيًا كل شهر في مجلد Archive داخل مجلد النسخ، ولا تُحذف أبدًا.',
-          style: AppTextStyles.bodySmall(),
-        ),
+        if (archive) ...[
+          const SizedBox(height: Dimensions.spaceS),
+          Text(
+            _lastArchive == null
+                ? 'الأرشيف: لم تتم أي أرشفة بعد.'
+                : 'آخر أرشفة: ${formatDateTime(_lastArchive!)}',
+            style: AppTextStyles.bodyLarge(),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'تُحفظ نسخة أرشيف كاملة تلقائيًا كل شهر في مجلد Archive داخل مجلد النسخ، ولا تُحذف أبدًا.',
+            style: AppTextStyles.bodySmall(),
+          ),
+        ],
         const SizedBox(height: Dimensions.spaceM),
         Wrap(
           spacing: Dimensions.spaceS,
@@ -197,18 +206,19 @@ class _BackupSectionState extends State<BackupSection> {
             OutlinedButton.icon(
               onPressed: _busy ? null : _chooseAutoFolder,
               icon: const Icon(Icons.folder_special_rounded),
-              label: const Text('تغيير مجلد النسخ التلقائي'),
+              label: Text(auto ? 'تغيير مجلد النسخ التلقائي' : 'تغيير مجلد النسخ'),
             ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _backupToFolder,
               icon: const Icon(Icons.usb_rounded),
               label: const Text('نسخ إلى مجلد أو فلاشة'),
             ),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _archiveNow,
-              icon: const Icon(Icons.inventory_2_rounded),
-              label: const Text('أرشفة الآن'),
-            ),
+            if (archive)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _archiveNow,
+                icon: const Icon(Icons.inventory_2_rounded),
+                label: const Text('أرشفة الآن'),
+              ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _restore,
               icon: const Icon(Icons.restore_rounded),

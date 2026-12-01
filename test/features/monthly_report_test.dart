@@ -23,14 +23,12 @@ void main() {
   Future<int> insert(String table, Map<String, Object?> values) =>
       db.raw.insert(table, values);
 
-  Future<void> addExpense(ExpenseKind kind, int amount, DateTime date,
-      {String? withdrawer}) async {
+  Future<void> addExpense(ExpenseKind kind, int amount, DateTime date) async {
     await expenses.add(ExpenseInput(
       kind: kind,
       amount: Money(amount),
       description: kind == ExpenseKind.maintenance ? 'تصليح' : 'x',
       date: date,
-      withdrawer: withdrawer,
     ));
   }
 
@@ -141,14 +139,6 @@ void main() {
     await addExpense(ExpenseKind.maintenance, 7000, DateTime(2026, 10, 3));
     await addExpense(ExpenseKind.salaries, 30000, DateTime(2026, 10, 31));
     await addExpense(ExpenseKind.supplies, 2000, DateTime(2026, 10, 4));
-    await addExpense(ExpenseKind.withdrawals, 4000, DateTime(2026, 10, 6),
-        withdrawer: 'أبو خالد');
-    await addExpense(ExpenseKind.withdrawals, 6000, DateTime(2026, 10, 7),
-        withdrawer: 'أبو خالد');
-    await addExpense(ExpenseKind.withdrawals, 3000, DateTime(2026, 10, 8),
-        withdrawer: 'سامر');
-    await addExpense(ExpenseKind.reserve, 5000, DateTime(2026, 10, 9));
-    await addExpense(ExpenseKind.reserve, 2000, DateTime(2026, 9, 10));
     await addExpense(ExpenseKind.maintenance, 99999, DateTime(2026, 11, 2));
     // مصروف محذوف: لا يُحسب.
     await addExpense(ExpenseKind.supplies, 777, DateTime(2026, 10, 12));
@@ -201,32 +191,16 @@ void main() {
     expect(nov.unpaidPurchases, 10000);
   });
 
-  test('المصاريف والربح والصافي والاحتياطي التراكمي', () async {
+  test('المصاريف وصافي الربح', () async {
     await seedOctober();
     final r = await repo.build(2026, 10);
 
     expect(r.maintenance, 7000);
     expect(r.salaries, 30000);
     expect(r.supplies, 2000); // المحذوف (777) غير محسوب
-    expect(r.withdrawals, 13000);
-    expect(r.reserve, 5000);
 
-    expect(r.operatingExpenses, 20000 + 7000 + 30000 + 2000);
-    expect(r.operatingProfit, 32000 - 59000);
-    expect(r.netAfterDistributions, -27000 - 13000 - 5000);
-    expect(r.reserveBalance, 7000); // 5000 (تشرين الأول) + 2000 (أيلول)
-  });
-
-  test('سحوبات كل شخص مرتّبة بالأكبر أولًا', () async {
-    await seedOctober();
-    final r = await repo.build(2026, 10);
-
-    expect(r.withdrawers, hasLength(2));
-    expect(r.withdrawers.first.name, 'أبو خالد');
-    expect(r.withdrawers.first.count, 2);
-    expect(r.withdrawers.first.amount, 10000);
-    expect(r.withdrawers.last.name, 'سامر');
-    expect(r.withdrawers.last.amount, 3000);
+    expect(r.totalExpenses, 20000 + 7000 + 30000 + 2000);
+    expect(r.netProfit, 32000 - 59000);
   });
 
   test('فروقات الجرد مجمّعة بالصنف وبقيمتها', () async {
@@ -252,7 +226,7 @@ void main() {
     final empty = await repo.build(2025, 1);
     expect(empty.isEmpty, isTrue);
     expect(empty.totalRevenue, 0);
-    expect(empty.operatingProfit, 0);
+    expect(empty.netProfit, 0);
 
     expect(await repo.earliestMonth(), DateTime(2026, 9, 1));
   });
@@ -270,15 +244,8 @@ void main() {
           ExpenseKind.maintenance: 50000,
           ExpenseKind.salaries: 900000,
           ExpenseKind.supplies: 30000,
-          ExpenseKind.withdrawals: 300000,
-          ExpenseKind.reserve: 100000,
         },
-        withdrawers: const [
-          WithdrawerTotal('أبو خالد', 3, 200000),
-          WithdrawerTotal('سامر', 1, 100000),
-        ],
         unpaidPurchases: 150000,
-        reserveBalance: 450000,
         topItems: [
           for (var i = 1; i <= 10; i++) ItemStat('صنف $i', 100 - i, i * 10000),
         ],

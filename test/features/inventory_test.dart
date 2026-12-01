@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gaming_hall/core/database/app_database.dart';
 import 'package:gaming_hall/core/domain/value_objects/money.dart';
+import 'package:gaming_hall/core/domain/value_objects/page_result.dart';
 import 'package:gaming_hall/features/inventory/data/inventory_repository_impl.dart';
 import 'package:gaming_hall/features/inventory/domain/entities/inventory_models.dart';
 import 'package:gaming_hall/features/invoices/data/invoice_repository_impl.dart';
@@ -402,6 +403,122 @@ void main() {
         () => inventory.saveCounts('10/11/2026', [CountEntry(pepsi.id, 1)]),
         throwsA(isA<ArgumentError>()),
       );
+    });
+  });
+
+  group('ترقيم صفحات المشتريات', () {
+    // تواريخ قديمة (2020) حتى لا تقع يومًا على "اليوم" الحقيقي.
+    Future<void> seed() async {
+      for (var d = 1; d <= 5; d++) {
+        await buy(
+          [packLine(pepsi.id, 1, 24, 48000)],
+          at: DateTime(2020, 5, d, 10),
+          paid: d == 5 ? 48000 : 0,
+        );
+      }
+    }
+
+    Future<PageResult<PurchaseInvoice>> page(
+      int page,
+      int size, {
+      DateTime? from,
+      DateTime? to,
+    }) =>
+        inventory
+            .watchPurchaseInvoicesPage(
+                page: page, pageSize: size, from: from, to: to)
+            .first;
+
+    List<int> days(PageResult<PurchaseInvoice> p) =>
+        p.items.map((i) => i.purchasedAt.day).toList();
+
+    test('الصفحات بترتيب الأحدث أولًا مع العدد الكلي، وبلا فواتير مفقودة', () async {
+      await seed();
+      final p1 = await page(1, 2);
+      expect(p1.total, 5);
+      expect(p1.pageCount, 3);
+      expect(days(p1), [5, 4]);
+      expect(days(await page(2, 2)), [3, 2]);
+      expect(days(await page(3, 2)), [1]); // الأقدم ظاهرة
+    });
+
+    test('صفحة أكبر من الأخيرة تُقَصّ إلى الأخيرة', () async {
+      await seed();
+      final p = await page(9, 2);
+      expect(p.page, 3);
+      expect(days(p), [1]);
+    });
+
+    test('بلا فواتير: صفحة فارغة', () async {
+      final p = await page(1, 50);
+      expect(p.total, 0);
+      expect(p.items, isEmpty);
+      expect(p.page, 1);
+    });
+
+    test('فلتر التاريخ يشمل يومي البداية والنهاية', () async {
+      await seed();
+      final range = await page(1, 50,
+          from: DateTime(2020, 5, 2), to: DateTime(2020, 5, 4));
+      expect(range.total, 3);
+      expect(days(range), [4, 3, 2]);
+
+      final single =
+          await page(1, 50, from: DateTime(2020, 5, 3), to: DateTime(2020, 5, 3));
+      expect(days(single), [3]);
+
+      expect(days(await page(1, 50, from: DateTime(2020, 5, 4))), [5, 4]);
+      expect(days(await page(1, 50, to: DateTime(2020, 5, 2))), [2, 1]);
+    });
+
+    test('الفلتر والترقيم معًا', () async {
+      await seed();
+      final p = await page(2, 2,
+          from: DateTime(2020, 5, 2), to: DateTime(2020, 5, 5));
+      expect(p.total, 4);
+      expect(p.pageCount, 2);
+      expect(days(p), [3, 2]);
+    });
+
+    test('الملخّص يحسب كل الفواتير لا الصفحة المعروضة', () async {
+      await seed(); // 4 غير مسدّدة (48000 لكل منها) والخامسة مسدّدة
+      var s = await inventory.watchPurchaseSummary().first;
+      expect(s.unpaidCount, 4);
+      expect(s.totalRemaining.amount, 4 * 48000);
+      expect(s.todayCount, 0);
+
+      await buy([packLine(pepsi.id, 1, 24, 48000)], at: DateTime.now());
+      s = await inventory.watchPurchaseSummary().first;
+      expect(s.todayCount, 1);
+      expect(s.unpaidCount, 5);
+    });
+
+    test('تسديد فاتورة قديمة يخفّض المتبقي والعدد', () async {
+      await seed();
+      final oldest = (await page(1, 50)).items.last;
+      await inventory.addPayment(
+          invoiceId: oldest.id, amount: const Money(48000));
+      final s = await inventory.watchPurchaseSummary().first;
+      expect(s.unpaidCount, 3);
+      expect(s.totalRemaining.amount, 3 * 48000);
+    });
+
+    test('ترقيم سجل التعديلات اليدوية', () async {
+      await buy([packLine(pepsi.id, 1, 24, 48000)]);
+      for (var i = 1; i <= 5; i++) {
+        await inventory.adjustStock(itemId: pepsi.id, delta: i);
+      }
+      final p1 =
+          await inventory.watchAdjustmentsPage(page: 1, pageSize: 2).first;
+      expect(p1.total, 5);
+      expect(p1.pageCount, 3);
+      expect(p1.items.map((a) => a.qty), [5, 4]); // الأحدث أولًا
+      final p3 =
+          await inventory.watchAdjustmentsPage(page: 3, pageSize: 2).first;
+      expect(p3.items.map((a) => a.qty), [1]);
+      final clamped =
+          await inventory.watchAdjustmentsPage(page: 99, pageSize: 2).first;
+      expect(clamped.page, 3);
     });
   });
 }

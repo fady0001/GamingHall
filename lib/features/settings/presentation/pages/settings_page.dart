@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -6,6 +7,8 @@ import '../../../../core/constants/app_info.dart';
 import '../../../../core/domain/value_objects/money.dart';
 import '../../../../core/domain/value_objects/money_parser.dart';
 import '../../../../core/security/hardware_fingerprint_service.dart';
+import '../../../../core/security/license_service.dart';
+import '../../../../core/widgets/app_dialog.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/dimensions.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -20,6 +23,7 @@ import '../../../../core/widgets/snackbars.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../auth/presentation/widgets/recovery_code_dialog.dart';
 import '../../../printing/data/invoice_printer.dart';
+import '../../../../core/security/edition.dart';
 import '../../domain/entities/app_settings.dart';
 import '../cubit/settings_cubit.dart';
 import '../widgets/backup_section.dart';
@@ -58,7 +62,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _load(context.read<SettingsCubit>().state.settings);
-    _loadPrinters();
+    if (Edition.canPrint) _loadPrinters();
     context.read<AuthCubit>().managerUsername().then((u) {
       if (mounted) setState(() => _username = u);
     });
@@ -260,6 +264,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         onSelectionChanged: (s) => setState(() => _reminder = s.first),
                       ),
                     ]),
+                    if (Edition.canPrint)
                     _card('الطباعة', Icons.print_rounded, [
                       Row(
                         children: [
@@ -346,6 +351,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       Text('${AppInfo.englishName} — ${AppInfo.arabicName}  (الإصدار ${AppInfo.version})',
                           style: AppTextStyles.bodyLarge()),
                       const SizedBox(height: 6),
+                      Text('النسخة المرخّصة: ${Edition.tier.level} — ${Edition.tier.label}',
+                          style: AppTextStyles.bodyMedium(AppColors.textSecondary)),
+                      const SizedBox(height: 6),
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
@@ -354,6 +362,15 @@ class _SettingsPageState extends State<SettingsPage> {
                               textDirection: TextDirection.ltr,
                               style: AppTextStyles.price(AppColors.secondary, 15)),
                         ],
+                      ),
+                      const SizedBox(height: Dimensions.spaceM),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: OutlinedButton.icon(
+                          onPressed: _importLicense,
+                          icon: const Icon(Icons.key_rounded),
+                          label: const Text('استيراد ترخيص جديد'),
+                        ),
                       ),
                     ]),
                   ],
@@ -364,6 +381,54 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
+  }
+
+  /// استيراد ترخيص جديد (ترقية/تخفيض النسخة) بدون البحث عن المجلد.
+  Future<void> _importLicense() async {
+    try {
+      final picked = await FilePicker.pickFile(
+        dialogTitle: 'اختر ملف الترخيص الجديد (license.lic)',
+        type: FileType.custom,
+        allowedExtensions: ['lic'],
+      );
+      final path = picked?.path;
+      if (path == null || !mounted) return;
+      final check = await LicenseService.importNew(path);
+      if (!mounted) return;
+      if (!check.isValid) {
+        showAppSnack(
+          context,
+          check.status == LicenseStatus.fingerprintMismatch
+              ? 'هذا الملف خاص بجهاز آخر. لم يتغيّر الترخيص الحالي.'
+              : 'الملف غير صالح. لم يتغيّر الترخيص الحالي.',
+          error: true,
+        );
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AppDialog(
+          title: 'تم استيراد الترخيص',
+          icon: Icons.verified_rounded,
+          iconColor: AppColors.success,
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('حسنًا'),
+            ),
+          ],
+          child: Text(
+            'تم تفعيل ترخيص النسخة ${check.tier.level} — ${check.tier.label}.\n\n'
+            'أغلق التطبيق بالكامل (من أيقونة الشريط أيضًا إن كان يعمل في الخلفية) '
+            'ثم افتحه من جديد حتى تظهر ميزات النسخة الجديدة.',
+            style: AppTextStyles.bodyLarge(),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showAppSnack(context, 'تعذّر استيراد الترخيص: $e', error: true);
+    }
   }
 
   Widget _card(String title, IconData icon, List<Widget> children) {

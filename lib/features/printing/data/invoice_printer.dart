@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import '../../../core/security/edition.dart';
 import '../../invoices/domain/entities/invoice.dart';
 import '../../settings/domain/entities/app_settings.dart';
 import 'invoice_pdf_builder.dart';
@@ -16,8 +17,11 @@ class InvoicePrinter {
 
   static const PdfPageFormat format = PdfPageFormat.roll80;
 
+  static const String _notAvailable = 'طباعة الفاتورة غير متاحة في هذه النسخة.';
+
   /// يطبع مباشرة دون أي نافذة. يعيد null عند النجاح أو رسالة خطأ للعرض.
   static Future<String?> printDirect(Invoice invoice, AppSettings settings) async {
+    if (!Edition.canPrint) return _notAvailable;
     try {
       final printers = await Printing.listPrinters();
       if (printers.isEmpty) {
@@ -57,6 +61,7 @@ class InvoicePrinter {
     AppSettings settings,
     Printer printer,
   ) async {
+    if (!Edition.canPrint) return _notAvailable;
     try {
       return await _send(invoice, settings, printer);
     } catch (e) {
@@ -96,6 +101,7 @@ class InvoicePrinter {
 
   /// يحفظ الفاتورة PDF في مجلد المستندات ويعيد مسار الملف.
   static Future<String> savePdf(Invoice invoice, AppSettings settings) async {
+    if (!Edition.canPrint) throw StateError(_notAvailable);
     final bytes = await InvoicePdfBuilder.build(invoice, settings, format);
     final dir = await invoicesDirectory();
     final file = File(p.join(dir.path, 'invoice-${invoice.id}.pdf'));

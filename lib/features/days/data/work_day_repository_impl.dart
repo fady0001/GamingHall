@@ -47,7 +47,7 @@ class WorkDayRepositoryImpl implements WorkDayRepository {
     });
   }
 
-  Future<List<WorkDaySummary>> _loadSummaries(int limit) async {
+  Future<List<WorkDaySummary>> _loadSummaries(int? limit) async {
     final rows = await _db.raw.rawQuery(
       '''
       SELECT d.id AS id, d.started_at AS started_at, d.ended_at AS ended_at,
@@ -59,7 +59,8 @@ class WorkDayRepositoryImpl implements WorkDayRepository {
       ORDER BY d.started_at DESC, d.id DESC
       LIMIT ?
     ''',
-      [limit],
+      // في SQLite: LIMIT -1 يعني بلا حد.
+      [limit ?? -1],
     );
     return rows
         .map(
@@ -73,6 +74,6 @@ class WorkDayRepositoryImpl implements WorkDayRepository {
   }
 
   @override
-  Stream<List<WorkDaySummary>> watchSummaries({int limit = 400}) =>
+  Stream<List<WorkDaySummary>> watchSummaries({int? limit}) =>
       _db.watch(() => _loadSummaries(limit));
 }

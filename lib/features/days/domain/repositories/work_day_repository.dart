@@ -11,7 +11,7 @@ abstract class WorkDayRepository {
   Future<WorkDay> startNewDay();
 
   /// كل الأيام مع إحصاءاتها، الأحدث أولًا.
-  Stream<List<WorkDaySummary>> watchSummaries({int limit = 400});
+  Stream<List<WorkDaySummary>> watchSummaries({int? limit});
 }
 
 class OpenInvoicesException implements Exception {

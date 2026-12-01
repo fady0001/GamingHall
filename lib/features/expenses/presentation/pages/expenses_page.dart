@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/security/edition.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/dimensions.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -14,6 +15,7 @@ import '../../../../core/widgets/app_dialog.dart';
 import '../../../../core/widgets/empty_state.dart';
 import '../../../../core/widgets/friendly_error.dart';
 import '../../../../core/widgets/page_header.dart';
+import '../../../../core/widgets/pagination_bar.dart';
 import '../../../../core/widgets/snackbars.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../domain/entities/buffet_payment.dart';
@@ -29,10 +31,6 @@ Color _kindColor(ExpenseKind kind) {
       return AppColors.info;
     case ExpenseKind.supplies:
       return AppColors.secondary;
-    case ExpenseKind.withdrawals:
-      return AppColors.accent;
-    case ExpenseKind.reserve:
-      return AppColors.success;
   }
 }
 
@@ -50,7 +48,7 @@ EdgeInsets _pagePadding(double width) {
   return EdgeInsets.fromLTRB(side, base, side, base);
 }
 
-/// المصاريف (للمدير فقط): مصاريف الصالة والمسحوبات والاحتياطي حسب الشهر،
+/// المصاريف (للمدير فقط): مصاريف الصالة حسب الشهر،
 /// وسجل بمن غيّر ماذا ومتى. مشتريات البوفيه تظهر بلا أزرار تعديل (تُدار من
 /// صفحة المخزون والجرد) وتُحسب مع المصاريف.
 class ExpensesPage extends StatelessWidget {
@@ -59,16 +57,29 @@ class ExpensesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final side = context.isPhone ? Dimensions.spaceM : Dimensions.spaceL;
+    final stockPage = Edition.hasStockControl ? 'المخزون والجرد' : 'المخزون';
+    final header = PageHeader(
+      title: 'المصاريف',
+      subtitle:
+          'مصاريف الصالة (صيانة، رواتب، مستلزمات)، مع مشتريات البوفيه المسدَّدة (تُدار من صفحة $stockPage)',
+    );
+    // سجل تعديلات المصاريف: النسخة 3 فقط. (التسجيل نفسه يستمر داخليًا في كل
+    // النسخ، فإذا رُقّي الترخيص ظهر السجل كاملًا.)
+    if (!Edition.hasExpenseLog) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          const Expanded(child: _ExpensesTab()),
+        ],
+      );
+    }
     return DefaultTabController(
       length: 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageHeader(
-            title: 'المصاريف',
-            subtitle:
-                'مصاريف الصالة والمسحوبات والاحتياطي، مع مشتريات البوفيه المسدَّدة (تُدار من صفحة المخزون والجرد)',
-          ),
+          header,
           Padding(
             padding: EdgeInsets.symmetric(horizontal: side),
             // تبويبان فقط: نجمعهما عند البداية بدل أن يتباعدا على عرض الشاشة.
@@ -178,14 +189,14 @@ class _ExpensesTabState extends State<_ExpensesTab> {
     );
   }
 
-  /// ملخّص الشهر: 7 بطاقات بعرض متساوٍ (7 / 4 / 2 / 1 أعمدة حسب العرض).
+  /// ملخّص الشهر: 5 بطاقات بعرض متساوٍ (5 / 3 / 2 / 1 أعمدة حسب العرض).
   Widget _summary(ExpensesState state) {
     return LayoutBuilder(
       builder: (context, c) {
         const gap = Dimensions.spaceS;
         final cols = c.maxWidth >= 1100
-            ? 7
-            : (c.maxWidth >= 640 ? 4 : (c.maxWidth >= 380 ? 2 : 1));
+            ? 5
+            : (c.maxWidth >= 640 ? 3 : (c.maxWidth >= 380 ? 2 : 1));
         // floor: تجنّب فرق كسري صغير يرمي آخر بطاقة لسطر جديد.
         final w = ((c.maxWidth - gap * (cols - 1)) / cols).floorToDouble();
         final cards = <Widget>[
@@ -309,14 +320,14 @@ class _ExpensesTabState extends State<_ExpensesTab> {
                 icon: _buffetIcon,
                 title: 'لا توجد دفعات مشتريات في ${monthLabel(state.year, state.month)}',
                 message:
-                    'المشتريات تُسجَّل وتُسدَّد من صفحة المخزون والجرد، وتظهر هنا حسب تاريخ الدفع.',
+                    'المشتريات تُسجَّل وتُسدَّد من صفحة ${Edition.hasStockControl ? 'المخزون والجرد' : 'المخزون'}، وتظهر هنا حسب تاريخ الدفع.',
               );
             }
             return EmptyState(
               icon: Icons.account_balance_wallet_rounded,
               title: 'لا توجد مصاريف في ${monthLabel(state.year, state.month)}',
               message: _filter == null
-                  ? 'اضغط "إضافة مصروف" لتسجيل صيانة أو رواتب أو مستلزمات أو مسحوبات أو احتياطي.'
+                  ? 'اضغط "إضافة مصروف" لتسجيل صيانة أو رواتب أو مستلزمات.'
                   : 'لا توجد مصاريف من نوع "${_filter!.label}" في هذا الشهر.',
             );
           }
@@ -532,12 +543,6 @@ class _ExpenseCard extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             StatusBadge(label: e.kind.label, color: color, icon: e.kind.icon),
-            if (e.withdrawer != null && e.withdrawer!.isNotEmpty)
-              StatusBadge(
-                label: 'الساحب: ${e.withdrawer}',
-                color: AppColors.accent,
-                icon: Icons.person_rounded,
-              ),
             Text('${arabicDayName(e.date)}  ${formatDate(e.date)}',
                 style: AppTextStyles.bodySmall(AppColors.textSecondary)),
           ],
@@ -752,7 +757,6 @@ const Map<String, String> _fieldLabels = {
   'amount': 'المبلغ',
   'description': 'الوصف',
   'date': 'التاريخ',
-  'withdrawer': 'الساحب',
 };
 
 String _valueText(String key, Object? v) {
@@ -772,7 +776,9 @@ class _LogTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final list = context.watch<ExpensesCubit>().state.log;
+    final result = context.watch<ExpensesCubit>().state.logPage;
+    final cubit = context.read<ExpensesCubit>();
+    final list = result.items;
     if (list.isEmpty) {
       return const EmptyState(
         icon: Icons.history_rounded,
@@ -781,13 +787,28 @@ class _LogTab extends StatelessWidget {
       );
     }
     return LayoutBuilder(
-      builder: (context, c) => ListView.builder(
-        padding: _pagePadding(c.maxWidth),
-        itemCount: list.length,
-        itemBuilder: (context, i) => Padding(
-          padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
-          child: _LogCard(entry: list[i]),
-        ),
+      builder: (context, c) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView.builder(
+              padding: _pagePadding(c.maxWidth),
+              itemCount: list.length,
+              itemBuilder: (context, i) => Padding(
+                padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
+                child: _LogCard(entry: list[i]),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
+            child: PaginationBar.of(
+              result,
+              onPageChanged: cubit.setLogPage,
+              onPageSizeChanged: cubit.setLogPageSize,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -833,11 +854,9 @@ class _LogCard extends StatelessWidget {
       ];
     }
     final s = entry.snapshot;
-    final withdrawer = s['withdrawer'];
     final description = s['description'];
     return [
       'المبلغ: ${_valueText('amount', s['amount'])}',
-      if (withdrawer is String && withdrawer.isNotEmpty) 'الساحب: $withdrawer',
       if (description is String && description.isNotEmpty) 'الوصف: $description',
       'التاريخ: ${_valueText('date', s['date'])}',
     ];

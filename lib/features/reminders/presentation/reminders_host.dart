@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/alerts/alert_center.dart';
 import '../../../core/platform/alert_notifier.dart';
+import '../../../core/security/edition.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/time_format.dart';
 import '../../bookings/domain/entities/booking.dart';
@@ -199,6 +200,7 @@ class _RemindersHostState extends State<RemindersHost> {
   // ----------------------------------------------------------- تذكير الحجوزات
 
   void _checkBookings() {
+    if (!Edition.hasBookings) return;
     if (_bookings.state.isLoading) return;
     final now = DateTime.now();
     final due = findBookingsDueForReminder(_bookings.state.bookings, now)

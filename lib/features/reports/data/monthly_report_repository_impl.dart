@@ -86,21 +86,6 @@ class MonthlyReportRepositoryImpl implements MonthlyReportRepository {
       expenses[k] = (expenses[k] ?? 0) + _int(r['s']);
     }
 
-    final withdrawerRows = await db.rawQuery('''
-      SELECT withdrawer, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS s
-      FROM expenses
-      WHERE is_deleted = 0 AND kind = 'withdrawals'
-        AND expense_date >= ? AND expense_date < ?
-      GROUP BY withdrawer
-      ORDER BY s DESC
-    ''', [from, to]);
-
-    final reserve = (await db.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) AS s
-      FROM expenses
-      WHERE is_deleted = 0 AND kind = 'reserve' AND expense_date < ?
-    ''', [to])).first;
-
     // ── فروقات الجرد ──
     final diffRows = await db.rawQuery('''
       SELECT COALESCE(m.name, '—') AS name,
@@ -128,18 +113,7 @@ class MonthlyReportRepositoryImpl implements MonthlyReportRepository {
       totalRevenue: total,
       buffetPurchases: _int(paid['s']),
       expenses: expenses,
-      withdrawers: [
-        for (final r in withdrawerRows)
-          WithdrawerTotal(
-            ((r['withdrawer'] as String?) ?? '').trim().isEmpty
-                ? 'بدون اسم'
-                : (r['withdrawer'] as String).trim(),
-            _int(r['cnt']),
-            _int(r['s']),
-          ),
-      ],
       unpaidPurchases: _int(unpaid['s']),
-      reserveBalance: _int(reserve['s']),
       topItems: [
         for (final r in itemRows)
           ItemStat(r['name'] as String, _int(r['qty']), _int(r['revenue'])),
@@ -155,6 +129,8 @@ class MonthlyReportRepositoryImpl implements MonthlyReportRepository {
         SELECT MIN(started_at) AS t FROM work_days
         UNION ALL
         SELECT MIN(expense_date) AS t FROM expenses WHERE is_deleted = 0
+        UNION ALL
+        SELECT MIN(paid_at) AS t FROM purchase_payments
       )
     ''');
     final value = rows.first['t'] as String?;

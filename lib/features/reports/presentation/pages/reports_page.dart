@@ -15,6 +15,7 @@ import '../../../../core/widgets/section_title.dart';
 import '../../../../core/widgets/snackbars.dart';
 import '../../domain/entities/report.dart';
 import '../cubit/reports_cubit.dart';
+import '../../../../core/security/edition.dart';
 import '../widgets/monthly_report_dialog.dart';
 import '../widgets/stat_widgets.dart';
 
@@ -86,13 +87,17 @@ class _ReportsPageState extends State<ReportsPage> {
       children: [
         PageHeader(
           title: 'التقارير والإحصائيات',
-          subtitle: report == null ? null : 'الفترة: ${_rangeLabel(report)}  •  الأرقام من الفواتير المغلقة فقط',
+          subtitle: report == null
+              ? null
+              : 'الفترة: ${_rangeLabel(report)}  •  المبيعات من الفواتير المغلقة حسب يوم العمل',
           actions: [
-            OutlinedButton.icon(
-              onPressed: _monthlyReport,
-              icon: const Icon(Icons.picture_as_pdf_rounded),
-              label: const Text('تقرير شهري PDF'),
-            ),
+            // التقرير الشهري PDF: النسخة 3 فقط.
+            if (Edition.hasMonthlyReport)
+              OutlinedButton.icon(
+                onPressed: _monthlyReport,
+                icon: const Icon(Icons.picture_as_pdf_rounded),
+                label: const Text('تقرير شهري PDF'),
+              ),
             IconButton.outlined(
               tooltip: 'تحديث',
               onPressed: () => context.read<ReportsCubit>().load(),
@@ -196,13 +201,20 @@ class _ReportBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = report.summary;
 
-    if (s.invoiceCount == 0) {
+    final hasInvoices = s.invoiceCount > 0;
+    final e = report.expenses;
+
+    if (!hasInvoices && e.isEmpty) {
       return const EmptyState(
         icon: Icons.insights_rounded,
-        title: 'لا توجد فواتير مغلقة في هذه الفترة',
-        message: 'ستظهر الإحصائيات هنا بعد محاسبة الفواتير.',
+        title: 'لا توجد فواتير مغلقة ولا مصاريف في هذه الفترة',
+        message: 'ستظهر الإحصائيات هنا بعد محاسبة الفواتير أو تسجيل المصاريف.',
       );
     }
+
+    final net = report.netProfit;
+    final invoicesHint = 'من ${s.invoiceCount} فاتورة مغلقة';
+    final isLoss = net < 0;
 
     final best = report.bestDay;
     final worst = report.worstDay;
@@ -222,16 +234,83 @@ class _ReportBody extends StatelessWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(pad, 0, pad, pad),
       children: [
-        // ── 1) المبيعات ───────────────────────────────────────────────
-        const SectionTitle(
-            title: 'المبيعات', icon: Icons.payments_rounded, color: cSales),
+        // ── 0) الملخص المالي: المبيعات − المصاريف = صافي الربح ──────────
+        SectionTitle(
+            title: 'الملخص المالي',
+            icon: Icons.account_balance_rounded,
+            color: isLoss ? AppColors.danger : AppColors.success),
         const SizedBox(height: Dimensions.spaceS),
         KpiGrid(children: [
           KpiCard(
             label: 'إجمالي المبيعات',
-            value: _money(s.revenue),
-            hint: 'من ${s.invoiceCount} فاتورة مغلقة',
+            value: _money(report.totalSales),
+            hint: 'كل ما أُخذ من الزبائن • $invoicesHint',
             icon: Icons.payments_rounded,
+            color: cSales,
+          ),
+          KpiCard(
+            label: 'إجمالي المصاريف',
+            value: _money(report.totalExpenses),
+            hint: 'كل ما صُرف على الصالة',
+            icon: Icons.receipt_long_rounded,
+            color: AppColors.warning,
+          ),
+          KpiCard(
+            label: isLoss ? 'صافي الخسارة' : 'صافي الربح',
+            value: _money(net.abs()),
+            hint: 'إجمالي المبيعات − إجمالي المصاريف',
+            icon: isLoss ? Icons.trending_down_rounded : Icons.trending_up_rounded,
+            color: isLoss ? AppColors.danger : AppColors.success,
+          ),
+        ]),
+
+        // ── 0-ب) تفصيل المصاريف ────────────────────────────────────────
+        const SizedBox(height: Dimensions.spaceL),
+        const SectionTitle(
+            title: 'تفاصيل المصاريف',
+            icon: Icons.receipt_long_rounded,
+            color: AppColors.warning),
+        const SizedBox(height: Dimensions.spaceS),
+        KpiGrid(children: [
+          KpiCard(
+            label: 'مشتريات البوفيه',
+            value: _money(e.buffetPurchases),
+            hint: 'الدفعات المسدَّدة في هذه الفترة',
+            icon: Icons.local_cafe_rounded,
+            color: AppColors.warning,
+          ),
+          KpiCard(
+            label: 'الرواتب',
+            value: _money(e.salaries),
+            icon: Icons.badge_rounded,
+            color: AppColors.warning,
+          ),
+          KpiCard(
+            label: 'الصيانة',
+            value: _money(e.maintenance),
+            icon: Icons.build_rounded,
+            color: AppColors.warning,
+          ),
+          KpiCard(
+            label: 'مستلزمات الصالة',
+            value: _money(e.supplies),
+            icon: Icons.shopping_basket_rounded,
+            color: AppColors.warning,
+          ),
+        ]),
+
+        if (hasInvoices) ...[
+        // ── 1) تفاصيل المبيعات ────────────────────────────────────────
+        const SizedBox(height: Dimensions.spaceL),
+        const SectionTitle(
+            title: 'تفاصيل المبيعات', icon: Icons.payments_rounded, color: cSales),
+        const SizedBox(height: Dimensions.spaceS),
+        KpiGrid(children: [
+          KpiCard(
+            label: 'عدد الفواتير',
+            value: '${s.invoiceCount}',
+            hint: 'فواتير مغلقة في هذه الفترة',
+            icon: Icons.receipt_rounded,
             color: cSales,
           ),
           KpiCard(
@@ -412,6 +491,7 @@ class _ReportBody extends StatelessWidget {
               color: cBest,
             ),
         ]),
+        ],
       ],
     );
   }

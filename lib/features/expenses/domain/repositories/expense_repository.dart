@@ -1,4 +1,5 @@
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../entities/buffet_payment.dart';
 import '../entities/expense.dart';
 
@@ -16,11 +17,14 @@ abstract class ExpenseRepository {
   /// "ديون المشتريات" في التقرير الشهري).
   Stream<Money> watchBuffetUnpaid(int year, int month);
 
-  /// سجل التعديلات (الأحدث أولًا).
-  Stream<List<ExpenseLogEntry>> watchLog({int limit = 300});
+  /// سجل التعديلات (الأحدث أولًا). [limit] = null: كله.
+  Stream<List<ExpenseLogEntry>> watchLog({int? limit});
 
-  /// أسماء من سحبوا سابقًا (الأحدث أولًا) لاقتراحها عند تسجيل سحب جديد.
-  Stream<List<String>> watchWithdrawerNames();
+  /// صفحة من سجل التعديلات (الأحدث أولًا).
+  Stream<PageResult<ExpenseLogEntry>> watchLogPage({
+    required int page,
+    required int pageSize,
+  });
 
   /// يضيف مصروفًا ويعيد رقمه.
   Future<int> add(ExpenseInput input);

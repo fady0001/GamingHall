@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../../../days/domain/entities/work_day.dart';
 import '../../../days/domain/repositories/work_day_repository.dart';
 import '../../domain/entities/invoice.dart';
@@ -98,6 +99,13 @@ class InvoicesCubit extends Cubit<InvoicesState> {
 
   Future<List<Invoice>> search(InvoiceSearchFilter filter) =>
       _repository.search(filter);
+
+  Future<PageResult<Invoice>> searchPage(
+    InvoiceSearchFilter filter, {
+    required int page,
+    required int pageSize,
+  }) =>
+      _repository.searchPage(filter, page: page, pageSize: pageSize);
 
   Future<Invoice?> getById(int id) => _repository.getById(id);
 

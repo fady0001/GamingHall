@@ -3,6 +3,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/db_utils.dart';
 import '../../../core/domain/value_objects/money.dart';
+import '../../../core/domain/value_objects/page_result.dart';
 import '../../menu/domain/entities/menu_category.dart';
 import '../domain/entities/inventory_models.dart';
 import '../domain/repositories/inventory_repository.dart';
@@ -113,11 +114,35 @@ class InventoryRepositoryImpl implements InventoryRepository {
 
   // ───────────────────────── فواتير المشتريات ─────────────────────────
 
-  Future<List<PurchaseInvoice>> _loadInvoices(int limit) async {
+  /// شرط فلتر التاريخ على الفواتير: [from] و[to] يومان كاملان مشمولان.
+  static ({String? where, List<Object?> args}) _invoiceRange(
+      DateTime? from, DateTime? to) {
+    final where = <String>[];
+    final args = <Object?>[];
+    if (from != null) {
+      where.add('purchased_at >= ?');
+      args.add(dbTime(DateTime(from.year, from.month, from.day)));
+    }
+    if (to != null) {
+      where.add('purchased_at < ?');
+      args.add(dbTime(DateTime(to.year, to.month, to.day + 1)));
+    }
+    return (where: where.isEmpty ? null : where.join(' AND '), args: args);
+  }
+
+  Future<List<PurchaseInvoice>> _loadInvoices({
+    int? limit,
+    int offset = 0,
+    String? where,
+    List<Object?> whereArgs = const [],
+  }) async {
     final heads = await _db.raw.query(
       'purchase_invoices',
+      where: where,
+      whereArgs: where == null ? null : whereArgs,
       orderBy: 'purchased_at DESC, id DESC',
       limit: limit,
+      offset: limit == null ? null : offset,
     );
     if (heads.isEmpty) return const [];
     final ids = [for (final h in heads) h['id'] as int];
@@ -181,8 +206,72 @@ class InventoryRepositoryImpl implements InventoryRepository {
   }
 
   @override
-  Stream<List<PurchaseInvoice>> watchPurchaseInvoices({int limit = 200}) =>
-      _db.watch(() => _loadInvoices(limit));
+  Stream<List<PurchaseInvoice>> watchPurchaseInvoices({int? limit}) =>
+      _db.watch(() => _loadInvoices(limit: limit));
+
+  @override
+  Stream<PageResult<PurchaseInvoice>> watchPurchaseInvoicesPage({
+    required int page,
+    required int pageSize,
+    DateTime? from,
+    DateTime? to,
+  }) =>
+      _db.watch(() async {
+        final range = _invoiceRange(from, to);
+        final countRow = (await _db.raw.rawQuery(
+          'SELECT COUNT(*) AS c FROM purchase_invoices'
+          '${range.where == null ? '' : ' WHERE ${range.where}'}',
+          range.args,
+        ))
+            .first;
+        final total = _int(countRow['c']);
+        final safePage = PageResult.clampPage(page, total, pageSize);
+        final items = total == 0
+            ? <PurchaseInvoice>[]
+            : await _loadInvoices(
+                limit: pageSize,
+                offset: (safePage - 1) * pageSize,
+                where: range.where,
+                whereArgs: range.args,
+              );
+        return PageResult<PurchaseInvoice>(
+          items: items,
+          total: total,
+          page: safePage,
+          pageSize: pageSize,
+        );
+      });
+
+  @override
+  Stream<PurchaseSummary> watchPurchaseSummary() => _db.watch(() async {
+        // المتبقي = (مجموع الأسطر − الخصم) − مجموع الدفعات، لكل فاتورة، ولا
+        // يُحسب إلا الموجب. نفس معادلة PurchaseInvoice.remaining.
+        final remainingRow = (await _db.raw.rawQuery('''
+          SELECT COALESCE(SUM(CASE WHEN r > 0 THEN r ELSE 0 END), 0) AS remaining,
+                 COALESCE(SUM(CASE WHEN r > 0 THEN 1 ELSE 0 END), 0) AS unpaid_count
+          FROM (
+            SELECT
+              COALESCE((SELECT SUM(p.total_cost) FROM stock_purchases p
+                        WHERE p.invoice_id = h.id), 0)
+              - h.discount
+              - COALESCE((SELECT SUM(x.amount) FROM purchase_payments x
+                          WHERE x.invoice_id = h.id), 0) AS r
+            FROM purchase_invoices h
+          )
+        ''')).first;
+        final now = DateTime.now();
+        final today = _invoiceRange(now, now);
+        final todayRow = (await _db.raw.rawQuery(
+          'SELECT COUNT(*) AS c FROM purchase_invoices WHERE ${today.where}',
+          today.args,
+        ))
+            .first;
+        return PurchaseSummary(
+          totalRemaining: Money(_int(remainingRow['remaining'])),
+          unpaidCount: _int(remainingRow['unpaid_count']),
+          todayCount: _int(todayRow['c']),
+        );
+      });
 
   @override
   Future<int> saveInvoice(PurchaseInvoiceInput input) async {
@@ -425,7 +514,7 @@ class InventoryRepositoryImpl implements InventoryRepository {
     });
   }
 
-  Future<List<StockAdjustment>> _loadAdjustments(int limit) async {
+  Future<List<StockAdjustment>> _loadAdjustments(int? limit, {int offset = 0}) async {
     final rows = await _db.raw.rawQuery(
       '''
       SELECT s.id, s.menu_item_id, s.qty, s.reason, s.created_at,
@@ -434,9 +523,10 @@ class InventoryRepositoryImpl implements InventoryRepository {
       LEFT JOIN menu_items m ON m.id = s.menu_item_id
       WHERE s.kind = 'manual'
       ORDER BY s.id DESC
-      LIMIT ?
+      LIMIT ? OFFSET ?
       ''',
-      [limit],
+      // في SQLite: LIMIT -1 يعني بلا حد.
+      [limit ?? -1, offset],
     );
     return [
       for (final r in rows)
@@ -452,8 +542,30 @@ class InventoryRepositoryImpl implements InventoryRepository {
   }
 
   @override
-  Stream<List<StockAdjustment>> watchAdjustments({int limit = 300}) =>
+  Stream<List<StockAdjustment>> watchAdjustments({int? limit}) =>
       _db.watch(() => _loadAdjustments(limit));
+
+  @override
+  Stream<PageResult<StockAdjustment>> watchAdjustmentsPage({
+    required int page,
+    required int pageSize,
+  }) =>
+      _db.watch(() async {
+        final countRow = (await _db.raw.rawQuery(
+                "SELECT COUNT(*) AS c FROM stock_moves WHERE kind = 'manual'"))
+            .first;
+        final total = _int(countRow['c']);
+        final safePage = PageResult.clampPage(page, total, pageSize);
+        final items = total == 0
+            ? <StockAdjustment>[]
+            : await _loadAdjustments(pageSize, offset: (safePage - 1) * pageSize);
+        return PageResult<StockAdjustment>(
+          items: items,
+          total: total,
+          page: safePage,
+          pageSize: pageSize,
+        );
+      });
 
   // ───────────────────────── الأصناف والإعدادات ─────────────────────────
 

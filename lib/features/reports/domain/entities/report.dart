@@ -121,6 +121,34 @@ class HourStat {
   const HourStat(this.hour, this.sessions);
 }
 
+/// مصاريف الفترة (للمدير). كل المبالغ أعداد صحيحة بالليرة.
+///
+/// قواعد الحساب (نفس قواعد التقرير الشهري PDF):
+///  - مشتريات البوفيه: الدفعات المسدّدة (`paid_at`) داخل الفترة.
+///  - الصيانة والرواتب والمستلزمات: حسب تاريخ المصروف (بدون المحذوف).
+///  - **إجمالي المصاريف** = مجموع الأربعة أعلاه.
+class ReportExpenses {
+  final int buffetPurchases;
+  final int maintenance;
+  final int salaries;
+  final int supplies;
+
+  const ReportExpenses({
+    this.buffetPurchases = 0,
+    this.maintenance = 0,
+    this.salaries = 0,
+    this.supplies = 0,
+  });
+
+  static const empty = ReportExpenses();
+
+  /// إجمالي المصاريف.
+  int get total => buffetPurchases + maintenance + salaries + supplies;
+
+  /// لا مصاريف في الفترة.
+  bool get isEmpty => total == 0;
+}
+
 class Report {
   final DateRange range;
   final ReportSummary summary;
@@ -131,6 +159,9 @@ class Report {
   final List<ItemStat> topItemsByQuantity;
   final List<KindRevenue> revenueByKind;
   final List<HourStat> busiestHours;
+
+  /// مصاريف الفترة.
+  final ReportExpenses expenses;
 
   /// الحجوزات غير الملغاة وعدد الملغاة في الفترة.
   final int bookingsCount;
@@ -146,9 +177,19 @@ class Report {
     required this.topItemsByQuantity,
     required this.revenueByKind,
     required this.busiestHours,
+    this.expenses = ReportExpenses.empty,
     this.bookingsCount = 0,
     this.cancelledBookings = 0,
   });
+
+  /// إجمالي المبيعات (كل ما أُخذ من الزبائن في الفترة).
+  int get totalSales => summary.revenue;
+
+  /// إجمالي المصاريف (كل ما صُرف على الصالة).
+  int get totalExpenses => expenses.total;
+
+  /// صافي الربح = إجمالي المبيعات − إجمالي المصاريف (سالب = خسارة).
+  int get netProfit => totalSales - totalExpenses;
 
   /// عدد الأيام التي فيها مبيعات.
   int get activeDays => daily.length;

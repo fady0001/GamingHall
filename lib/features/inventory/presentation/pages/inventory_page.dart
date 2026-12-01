@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/security/edition.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/dimensions.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -10,8 +11,10 @@ import '../../../../core/utils/time_format.dart';
 import '../../../../core/widgets/app_card.dart';
 import '../../../../core/widgets/app_dialog.dart';
 import '../../../../core/widgets/empty_state.dart';
+import '../../../../core/widgets/date_range_dialog.dart';
 import '../../../../core/widgets/friendly_error.dart';
 import '../../../../core/widgets/page_header.dart';
+import '../../../../core/widgets/pagination_bar.dart';
 import '../../../../core/widgets/snackbars.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../menu/domain/entities/menu_category.dart';
@@ -30,36 +33,48 @@ class InventoryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // الجرد اليومي والتعديل اليدوي وسجله: النسخة 3 فقط. النسخة 2 فيها المخزون
+    // وفواتير المشتريات (والدفعات وديون الموردين) فقط.
+    final control = Edition.hasStockControl;
     return DefaultTabController(
-      length: 4,
+      length: control ? 4 : 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageHeader(
-            title: 'المخزون والجرد',
-            subtitle: 'الكميات الحالية، فواتير مشتريات البوفيه، والجرد اليومي',
+          PageHeader(
+            title: control ? 'المخزون والجرد' : 'المخزون',
+            subtitle: control
+                ? 'الكميات الحالية، فواتير مشتريات البوفيه، والجرد اليومي'
+                : 'الكميات الحالية وفواتير مشتريات البوفيه',
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Dimensions.spaceM),
             child: TabBar(
               onTap: (i) {
-                if (i == 2) context.read<InventoryCubit>().refreshCountDate();
+                if (control && i == 2) {
+                  context.read<InventoryCubit>().refreshCountDate();
+                }
               },
-              tabs: const [
-                Tab(icon: Icon(Icons.inventory_2_rounded), text: 'المخزون'),
-                Tab(icon: Icon(Icons.shopping_cart_checkout_rounded), text: 'المشتريات'),
-                Tab(icon: Icon(Icons.fact_check_rounded), text: 'الجرد اليومي'),
-                Tab(icon: Icon(Icons.history_rounded), text: 'سجل التعديلات'),
+              tabs: [
+                const Tab(icon: Icon(Icons.inventory_2_rounded), text: 'المخزون'),
+                const Tab(
+                    icon: Icon(Icons.shopping_cart_checkout_rounded), text: 'المشتريات'),
+                if (control) ...const [
+                  Tab(icon: Icon(Icons.fact_check_rounded), text: 'الجرد اليومي'),
+                  Tab(icon: Icon(Icons.history_rounded), text: 'سجل التعديلات'),
+                ],
               ],
             ),
           ),
-          const Expanded(
+          Expanded(
             child: TabBarView(
               children: [
-                _StockTab(),
-                _PurchasesTab(),
-                _CountTab(),
-                _AdjustmentsTab(),
+                const _StockTab(),
+                const _PurchasesTab(),
+                if (control) ...const [
+                  _CountTab(),
+                  _AdjustmentsTab(),
+                ],
               ],
             ),
           ),
@@ -293,11 +308,12 @@ class _StockRowCard extends StatelessWidget {
                 ],
               ),
             ),
-          IconButton(
-            tooltip: 'تعديل الكمية يدويًا',
-            onPressed: row.trackStock ? () => showStockAdjustDialog(context, row) : null,
-            icon: const Icon(Icons.edit_note_rounded),
-          ),
+          if (Edition.hasStockControl)
+            IconButton(
+              tooltip: 'تعديل الكمية يدويًا',
+              onPressed: row.trackStock ? () => showStockAdjustDialog(context, row) : null,
+              icon: const Icon(Icons.edit_note_rounded),
+            ),
           IconButton(
             tooltip: 'إعدادات الصنف',
             onPressed: () => showStockSettingsDialog(context, row),
@@ -314,10 +330,33 @@ class _StockRowCard extends StatelessWidget {
 class _PurchasesTab extends StatelessWidget {
   const _PurchasesTab();
 
+  /// اختيار فترة لفلترة فواتير المشتريات بتاريخها.
+  Future<void> _pickRange(BuildContext context, InventoryState state) async {
+    final cubit = context.read<InventoryCubit>();
+    final now = DateTime.now();
+    final current = state.invoiceFrom ?? state.invoiceTo;
+    final range = await showDateRangeDialog(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year, now.month, now.day),
+      initialRange: current == null
+          ? null
+          : DateTimeRange(
+              start: state.invoiceFrom ?? current,
+              end: state.invoiceTo ?? current,
+            ),
+      title: 'فلترة فواتير المشتريات بالتاريخ',
+    );
+    if (range == null) return;
+    cubit.setInvoiceRange(range.start, range.end);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<InventoryCubit>().state;
+    final cubit = context.read<InventoryCubit>();
     final remaining = state.totalRemaining;
+    final result = state.invoicePage;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -333,7 +372,9 @@ class _PurchasesTab extends StatelessWidget {
                   children: [
                     Text('فواتير المشتريات (الأحدث أولًا)', style: AppTextStyles.heading3()),
                     if (remaining.amount > 0)
-                      Text('غير مدفوع للموردين: ${formatMoneyWithUnit(remaining)}',
+                      Text(
+                          'غير مدفوع للموردين: ${formatMoneyWithUnit(remaining)}'
+                          ' (${state.unpaidInvoiceCount} فاتورة غير مسدّدة)',
                           style: AppTextStyles.bodySmall(AppColors.warning)),
                   ],
                 ),
@@ -351,27 +392,75 @@ class _PurchasesTab extends StatelessWidget {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              Dimensions.spaceL, 0, Dimensions.spaceL, Dimensions.spaceS),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: state.hasInvoiceFilter
+                ? InputChip(
+                    avatar: const Icon(Icons.calendar_month_rounded, size: 18),
+                    label: Text(_rangeLabel(state)),
+                    onPressed: () => _pickRange(context, state),
+                    onDeleted: () => cubit.setInvoiceRange(null, null),
+                    deleteButtonTooltipMessage: 'إلغاء فلتر التاريخ',
+                  )
+                : TextButton.icon(
+                    onPressed: () => _pickRange(context, state),
+                    icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                    label: const Text('فلترة بالتاريخ'),
+                  ),
+          ),
+        ),
         Expanded(
-          child: state.invoices.isEmpty
-              ? const EmptyState(
-                  icon: Icons.receipt_long_rounded,
-                  title: 'لا توجد فواتير مشتريات بعد',
-                  message:
-                      'سجّل كل شراء كفاتورة، وضمنها عدة أصناف بالطرد أو بالقطعة، وحدّد إن كانت مدفوعة أو بقي عليها مبلغ. يزيد المخزون وتُحسب تكلفة القطعة تلقائيًا.',
-                )
+          child: result.items.isEmpty
+              ? (state.hasInvoiceFilter
+                  ? EmptyState(
+                      icon: Icons.search_off_rounded,
+                      title: 'لا توجد فواتير ضمن هذه الفترة',
+                      action: TextButton(
+                        onPressed: () => cubit.setInvoiceRange(null, null),
+                        child: const Text('إلغاء فلتر التاريخ'),
+                      ),
+                    )
+                  : const EmptyState(
+                      icon: Icons.receipt_long_rounded,
+                      title: 'لا توجد فواتير مشتريات بعد',
+                      message:
+                          'سجّل كل شراء كفاتورة، وضمنها عدة أصناف بالطرد أو بالقطعة، وحدّد إن كانت مدفوعة أو بقي عليها مبلغ. يزيد المخزون وتُحسب تكلفة القطعة تلقائيًا.',
+                    ))
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(
-                      Dimensions.spaceL, 0, Dimensions.spaceL, Dimensions.spaceL),
-                  itemCount: state.invoices.length,
+                      Dimensions.spaceL, 0, Dimensions.spaceL, Dimensions.spaceS),
+                  itemCount: result.items.length,
                   itemBuilder: (context, i) => Padding(
                     padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
-                    child: _InvoiceCard(invoice: state.invoices[i]),
+                    child: _InvoiceCard(invoice: result.items[i]),
                   ),
                 ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
+          child: PaginationBar.of(
+            result,
+            onPageChanged: cubit.setInvoicePage,
+            onPageSizeChanged: cubit.setInvoicePageSize,
+          ),
         ),
       ],
     );
   }
+}
+
+String _rangeLabel(InventoryState state) {
+  final from = state.invoiceFrom;
+  final to = state.invoiceTo;
+  if (from != null && to != null) {
+    return formatDate(from) == formatDate(to)
+        ? formatDate(from)
+        : 'من ${formatDate(from)} إلى ${formatDate(to)}';
+  }
+  return formatDate((from ?? to)!);
 }
 
 class _InvoiceCard extends StatelessWidget {
@@ -739,7 +828,9 @@ class _AdjustmentsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final list = context.watch<InventoryCubit>().state.adjustments;
+    final result = context.watch<InventoryCubit>().state.adjustmentPage;
+    final cubit = context.read<InventoryCubit>();
+    final list = result.items;
     if (list.isEmpty) {
       return const EmptyState(
         icon: Icons.history_rounded,
@@ -747,8 +838,9 @@ class _AdjustmentsTab extends StatelessWidget {
         message: 'عند تعديل كمية صنف يدويًا من تبويب "المخزون" يُسجَّل التعديل هنا.',
       );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.all(Dimensions.spaceL),
+    final listView = ListView.builder(
+      padding: const EdgeInsets.fromLTRB(
+          Dimensions.spaceL, Dimensions.spaceL, Dimensions.spaceL, Dimensions.spaceS),
       itemCount: list.length,
       itemBuilder: (context, i) {
         final a = list[i];
@@ -781,6 +873,20 @@ class _AdjustmentsTab extends StatelessWidget {
             ),
           );
       },
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: listView),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Dimensions.spaceS),
+          child: PaginationBar.of(
+            result,
+            onPageChanged: cubit.setAdjustmentPage,
+            onPageSizeChanged: cubit.setAdjustmentPageSize,
+          ),
+        ),
+      ],
     );
   }
 }

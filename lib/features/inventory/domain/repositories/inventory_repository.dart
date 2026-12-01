@@ -1,4 +1,5 @@
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../../../menu/domain/entities/menu_category.dart';
 import '../entities/inventory_models.dart';
 
@@ -6,14 +7,32 @@ abstract class InventoryRepository {
   /// كل الأصناف الفعّالة (تُباع أو لا تُباع) مع كمياتها الحالية.
   Stream<List<StockRow>> watchStock();
 
-  /// أحدث فواتير المشتريات (الأحدث أولًا) مع أسطرها ودفعاتها.
-  Stream<List<PurchaseInvoice>> watchPurchaseInvoices({int limit = 200});
+  /// فواتير المشتريات (الأحدث أولًا) مع أسطرها ودفعاتها. [limit] = null: كلها.
+  Stream<List<PurchaseInvoice>> watchPurchaseInvoices({int? limit});
+
+  /// صفحة من فواتير المشتريات (الأحدث أولًا)، مع فلتر تاريخ اختياري. [from]
+  /// و[to] يومان كاملان مشمولان (يكفي أحدهما).
+  Stream<PageResult<PurchaseInvoice>> watchPurchaseInvoicesPage({
+    required int page,
+    required int pageSize,
+    DateTime? from,
+    DateTime? to,
+  });
+
+  /// ملخّص كل الفواتير: المتبقي للموردين وعدد غير المسدّدة وعدد فواتير اليوم.
+  Stream<PurchaseSummary> watchPurchaseSummary();
 
   /// جرد يوم معيّن (yyyy-MM-dd).
   Stream<List<CountRecord>> watchCounts(String date);
 
-  /// سجل التعديلات اليدوية على المخزون (الأحدث أولًا).
-  Stream<List<StockAdjustment>> watchAdjustments({int limit = 300});
+  /// سجل التعديلات اليدوية على المخزون (الأحدث أولًا). [limit] = null: كلها.
+  Stream<List<StockAdjustment>> watchAdjustments({int? limit});
+
+  /// صفحة من سجل التعديلات اليدوية (الأحدث أولًا).
+  Stream<PageResult<StockAdjustment>> watchAdjustmentsPage({
+    required int page,
+    required int pageSize,
+  });
 
   /// ينشئ فاتورة مشتريات (id == null) أو يعدّل فاتورة موجودة. القطع تدخل
   /// المخزون، وتُحدَّث تكلفة القطعة. يعيد رقم الفاتورة.

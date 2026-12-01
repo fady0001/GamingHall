@@ -41,11 +41,9 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
   late DateTime _date;
   final _amount = TextEditingController();
   final _description = TextEditingController();
-  final _withdrawer = TextEditingController();
 
   String? _amountError;
   String? _descriptionError;
-  String? _withdrawerError;
   String? _error;
   bool _busy = false;
 
@@ -61,7 +59,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
       _date = e.date;
       _amount.text = groupThousands(e.amount.amount);
       _description.text = e.description;
-      _withdrawer.text = e.withdrawer ?? '';
     } else {
       _kind = widget.initialKind ?? ExpenseKind.supplies;
       _date = DateTime(now.year, now.month, now.day);
@@ -72,7 +69,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
   void dispose() {
     _amount.dispose();
     _description.dispose();
-    _withdrawer.dispose();
     super.dispose();
   }
 
@@ -92,25 +88,19 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
   Future<void> _submit() async {
     final money = parseMoney(_amount.text);
     final description = _description.text.trim();
-    final withdrawer = _withdrawer.text.trim();
 
     String? amountError;
     String? descriptionError;
-    String? withdrawerError;
     if (money == null || money.amount <= 0) {
       amountError = 'اكتب مبلغًا أكبر من صفر';
     }
-    if (_kind.descriptionRequired && description.isEmpty) {
+    if (description.isEmpty) {
       descriptionError = ExpenseErrors.description;
     }
-    if (_kind.needsWithdrawer && withdrawer.isEmpty) {
-      withdrawerError = ExpenseErrors.withdrawer;
-    }
-    if (amountError != null || descriptionError != null || withdrawerError != null) {
+    if (amountError != null || descriptionError != null) {
       setState(() {
         _amountError = amountError;
         _descriptionError = descriptionError;
-        _withdrawerError = withdrawerError;
         _error = null;
       });
       return;
@@ -120,7 +110,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
       _busy = true;
       _amountError = null;
       _descriptionError = null;
-      _withdrawerError = null;
       _error = null;
     });
     final input = ExpenseInput(
@@ -128,7 +117,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
       amount: money ?? Money.zero,
       description: description,
       date: _date,
-      withdrawer: _kind.needsWithdrawer ? withdrawer : null,
     );
     try {
       final cubit = context.read<ExpensesCubit>();
@@ -151,8 +139,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final names = context.select((ExpensesCubit c) => c.state.withdrawerNames);
-
     return AppDialog(
       title: _isEdit ? 'تعديل مصروف' : 'إضافة مصروف',
       icon: _isEdit ? Icons.edit_rounded : Icons.add_card_rounded,
@@ -197,42 +183,6 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
               if (_amountError != null) setState(() => _amountError = null);
             },
           ),
-          if (_kind.needsWithdrawer) ...[
-            const SizedBox(height: Dimensions.spaceM),
-            TextField(
-              controller: _withdrawer,
-              enabled: !_busy,
-              maxLength: 60,
-              onChanged: (_) {
-                if (_withdrawerError != null) setState(() => _withdrawerError = null);
-              },
-              decoration: InputDecoration(
-                labelText: 'اسم الساحب',
-                errorText: _withdrawerError,
-                prefixIcon: const Icon(Icons.person_rounded),
-                counterText: '',
-              ),
-            ),
-            if (names.isNotEmpty) ...[
-              const SizedBox(height: Dimensions.spaceXS),
-              Wrap(
-                spacing: Dimensions.spaceXS,
-                runSpacing: Dimensions.spaceXXS,
-                children: [
-                  for (final n in names.take(8))
-                    ActionChip(
-                      label: Text(n),
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() {
-                                _withdrawer.text = n;
-                                _withdrawerError = null;
-                              }),
-                    ),
-                ],
-              ),
-            ],
-          ],
           const SizedBox(height: Dimensions.spaceM),
           TextField(
             controller: _description,
@@ -244,7 +194,7 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
               if (_descriptionError != null) setState(() => _descriptionError = null);
             },
             decoration: InputDecoration(
-              labelText: _kind.descriptionRequired ? 'الوصف' : 'الوصف (اختياري)',
+              labelText: 'الوصف',
               errorText: _descriptionError,
               prefixIcon: const Icon(Icons.notes_rounded),
               counterText: '',

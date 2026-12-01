@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../features/settings/data/settings_store.dart';
 import '../database/app_database.dart';
+import '../security/edition.dart';
 
 enum BackupTrigger { manual, automatic }
 
@@ -183,6 +184,8 @@ class BackupService {
   }
 
   Future<void> _autoIfDue() async {
+    // النسخ والأرشفة التلقائية ميزة النسخة 3 فقط (النسخ 1 و2 يدوي فقط).
+    if (!Edition.hasAutoBackup) return;
     final last = await lastBackupTime();
     if (last == null || DateTime.now().difference(last) >= _autoInterval) {
       await runBackup(trigger: BackupTrigger.automatic);
@@ -210,6 +213,9 @@ class BackupService {
 
   /// أرشفة يدوية الآن (زر المدير). عند نجاحها يبدأ عدّ الشهر التلقائي من جديد.
   Future<BackupResult> archiveNow() async {
+    if (!Edition.hasArchive) {
+      return const BackupResult.failure('الأرشفة غير متاحة في هذه النسخة.');
+    }
     final result = await runArchive();
     if (result.success) {
       try {
@@ -244,6 +250,9 @@ class BackupService {
   /// ينشئ نسخة أرشيف كاملة الآن في `<مجلد النسخ>/Archive` (لا تُحذف تلقائيًا).
   Future<BackupResult> runArchive() async {
     try {
+      if (!Edition.hasArchive) {
+        return const BackupResult.failure('الأرشفة غير متاحة في هذه النسخة.');
+      }
       if (!_db.isOpen) return const BackupResult.failure('قاعدة البيانات غير مفتوحة.');
       final base = (await activeBackupDirectory()).path;
       final folder = p.join(base, _archiveDirName);
@@ -265,6 +274,7 @@ class BackupService {
 
   void startAutoBackup() {
     stopAutoBackup();
+    if (!Edition.hasAutoBackup) return;
     unawaited(_autoIfDue());
     _timer = Timer.periodic(_checkInterval, (_) => _autoIfDue());
   }

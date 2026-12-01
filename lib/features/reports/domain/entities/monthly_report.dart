@@ -1,14 +1,6 @@
 import '../../../expenses/domain/entities/expense.dart';
 import 'report.dart' show ItemStat;
 
-/// مجموع سحوبات شخص واحد في الشهر (المدير يسجّل اسم كل من سحب).
-class WithdrawerTotal {
-  final String name;
-  final int count;
-  final int amount;
-  const WithdrawerTotal(this.name, this.count, this.amount);
-}
-
 /// فرق الجرد لصنف في الشهر. [difference] = الفعلي − المتوقع، فالسالب نقص
 /// والموجب زيادة. [value] = الفرق × تكلفة القطعة الحالية للصنف.
 class StockDifference {
@@ -25,8 +17,8 @@ class StockDifference {
 /// قواعد الحساب (متفق عليها):
 ///  - الإيراد: الفواتير المغلقة حسب **يوم العمل** الذي بدأ في الشهر.
 ///  - مشتريات البوفيه: الدفعات المسدّدة (`paid_at`) داخل الشهر، لا تاريخ الفاتورة.
-///  - ربح التشغيل = الإيراد − (مشتريات البوفيه + صيانة + رواتب + مستلزمات).
-///  - ثم يُطرح منه المسحوبات والاحتياطي للوصول إلى الصافي.
+///  - إجمالي المصاريف = مشتريات البوفيه + صيانة + رواتب + مستلزمات.
+///  - صافي الربح = إجمالي الإيراد − إجمالي المصاريف.
 class MonthlyReport {
   final int year;
   final int month;
@@ -45,14 +37,8 @@ class MonthlyReport {
   /// المصاريف المدخلة حسب النوع (بدون المحذوفة).
   final Map<ExpenseKind, int> expenses;
 
-  /// سحوبات كل شخص (الأكبر أولًا).
-  final List<WithdrawerTotal> withdrawers;
-
   /// ديون المشتريات غير المسدّدة حتى نهاية الشهر (معلومة فقط، لا تُخصم).
   final int unpaidPurchases;
-
-  /// مجموع ما وُضع في الاحتياطي من البداية حتى نهاية الشهر.
-  final int reserveBalance;
 
   final List<ItemStat> topItems;
   final List<StockDifference> stockDifferences;
@@ -67,9 +53,7 @@ class MonthlyReport {
     required this.totalRevenue,
     required this.buffetPurchases,
     required this.expenses,
-    required this.withdrawers,
     required this.unpaidPurchases,
-    required this.reserveBalance,
     required this.topItems,
     required this.stockDifferences,
   });
@@ -79,17 +63,12 @@ class MonthlyReport {
   int get maintenance => expense(ExpenseKind.maintenance);
   int get salaries => expense(ExpenseKind.salaries);
   int get supplies => expense(ExpenseKind.supplies);
-  int get withdrawals => expense(ExpenseKind.withdrawals);
-  int get reserve => expense(ExpenseKind.reserve);
 
-  /// مصاريف التشغيل: كل شيء ما عدا المسحوبات والاحتياطي.
-  int get operatingExpenses =>
-      buffetPurchases + maintenance + salaries + supplies;
+  /// إجمالي المصاريف.
+  int get totalExpenses => buffetPurchases + maintenance + salaries + supplies;
 
-  int get operatingProfit => totalRevenue - operatingExpenses;
-
-  /// الصافي بعد المسحوبات والاحتياطي.
-  int get netAfterDistributions => operatingProfit - withdrawals - reserve;
+  /// صافي الربح = إجمالي الإيراد − إجمالي المصاريف (سالب = خسارة).
+  int get netProfit => totalRevenue - totalExpenses;
 
   /// صافي قيمة فروقات الجرد (سالب = نقص).
   int get stockDifferenceValue =>

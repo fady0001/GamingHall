@@ -16,8 +16,12 @@ class ReportRepositoryImpl implements ReportRepository {
     final to = dbTime(range.end);
     final db = _db.raw;
 
-    const closedInRange =
-        "i.status = 'closed' AND i.closed_at >= ? AND i.closed_at < ?";
+    // المبيعات حسب **يوم العمل** (مثل التقرير الشهري PDF): الفاتورة المغلقة
+    // تُحسب في الفترة التي بدأ فيها يوم عملها، حتى لو أُغلقت بعد منتصف الليل.
+    const closedInRange = "i.status = 'closed' AND i.day_id IN "
+        '(SELECT w.id FROM work_days w WHERE w.started_at >= ? AND w.started_at < ?)';
+    const invoiceDay =
+        '(SELECT substr(w.started_at, 1, 10) FROM work_days w WHERE w.id = i.day_id)';
 
     final summaryRows = await db.rawQuery('''
       SELECT COUNT(*) AS cnt,
@@ -39,7 +43,7 @@ class ReportRepositoryImpl implements ReportRepository {
     );
 
     final dailyRows = await db.rawQuery('''
-      SELECT substr(i.closed_at, 1, 10) AS d,
+      SELECT $invoiceDay AS d,
              COUNT(*) AS cnt,
              COALESCE(SUM(i.final_total), 0) AS revenue
       FROM invoices i
@@ -138,6 +142,12 @@ class ReportRepositoryImpl implements ReportRepository {
       ORDER BY hour ASC
     ''', [from, to]);
 
+    // تاريخ المصروف يُخزَّن يومًا كاملًا (00:00)، فنبدأ من أول اليوم حتى لا يضيع
+    // مصروف اليوم عندما يكون «يوم العمل الحالي» قد بدأ بعد منتصف الليل.
+    final expenseFrom = dbTime(
+        DateTime(range.start.year, range.start.month, range.start.day));
+    final expenses = await _expenses(expenseFrom, to);
+
     return Report(
       range: range,
       summary: summary,
@@ -155,8 +165,39 @@ class ReportRepositoryImpl implements ReportRepository {
       busiestHours: [
         for (final r in hourRows) HourStat(_int(r['hour']), _int(r['cnt'])),
       ],
+      expenses: expenses,
       bookingsCount: _int(countRows.first['active']),
       cancelledBookings: _int(countRows.first['cancelled']),
+    );
+  }
+
+  /// مصاريف الفترة [from, to): نفس قواعد التقرير الشهري PDF.
+  Future<ReportExpenses> _expenses(String from, String to) async {
+    final db = _db.raw;
+
+    // مشتريات البوفيه: الدفعات المسدّدة داخل الفترة (حسب تاريخ الدفع).
+    final paid = (await db.rawQuery('''
+      SELECT COALESCE(SUM(amount), 0) AS s
+      FROM purchase_payments
+      WHERE paid_at >= ? AND paid_at < ?
+    ''', [from, to])).first;
+
+    // باقي المصاريف حسب النوع (بدون المحذوف).
+    final rows = await db.rawQuery('''
+      SELECT kind, COALESCE(SUM(amount), 0) AS s
+      FROM expenses
+      WHERE is_deleted = 0 AND expense_date >= ? AND expense_date < ?
+      GROUP BY kind
+    ''', [from, to]);
+    final byKind = <String, int>{
+      for (final r in rows) r['kind'] as String: _int(r['s']),
+    };
+
+    return ReportExpenses(
+      buffetPurchases: _int(paid['s']),
+      maintenance: byKind['maintenance'] ?? 0,
+      salaries: byKind['salaries'] ?? 0,
+      supplies: byKind['supplies'] ?? 0,
     );
   }
 }

@@ -4,7 +4,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 class AppSchema {
   AppSchema._();
 
-  static const int version = 8;
+  static const int version = 9;
 
   static const List<String> createStatements = [
     '''
@@ -167,9 +167,8 @@ class AppSchema {
   /// جداول المصاريف (الإصدار 8). تُستخدم عند الإنشاء وعند الترقية معًا، ولذلك
   /// كلها `IF NOT EXISTS`.
   ///
-  /// - `expenses`: مصاريف الصالة (صيانة، رواتب، مستلزمات، مسحوبات، احتياطي).
-  ///   الحذف منطقي (`is_deleted`) حتى يبقى المصروف في السجل. `withdrawer` اسم
-  ///   من سحب (للمسحوبات).
+  /// - `expenses`: مصاريف الصالة (صيانة، رواتب، مستلزمات).
+  ///   الحذف منطقي (`is_deleted`) حتى يبقى المصروف في السجل.
   /// - `expense_log`: سجل التعديلات: من فعل ماذا ومتى، مع لقطة JSON للمصروف
   ///   قبل وبعد.
   static const List<String> _expenseStatements = [
@@ -180,7 +179,6 @@ class AppSchema {
       amount INTEGER NOT NULL CHECK (amount > 0),
       description TEXT NOT NULL DEFAULT '',
       expense_date TEXT NOT NULL,
-      withdrawer TEXT,
       is_deleted INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -322,6 +320,18 @@ class AppSchema {
     if (oldVersion < 6) await _upgradeTo6(db);
     if (oldVersion < 7) await _upgradeTo7(db);
     if (oldVersion < 8) await _upgradeTo8(db);
+    if (oldVersion < 9) await _upgradeTo9(db);
+  }
+
+  /// الإصدار 9: إلغاء المسحوبات والاحتياطي. تُحذف مصاريف هذين النوعين وسطور
+  /// سجلها من القاعدة. (عمود `withdrawer` القديم يبقى في قواعد البيانات
+  /// الموجودة فارغًا ولا يستعمله التطبيق.)
+  static Future<void> _upgradeTo9(Database db) async {
+    const kinds = "('withdrawals', 'reserve')";
+    await db.execute(
+        'DELETE FROM expense_log WHERE expense_id IN '
+        '(SELECT id FROM expenses WHERE kind IN $kinds)');
+    await db.execute('DELETE FROM expenses WHERE kind IN $kinds');
   }
 
   /// الإصدار 8: جداول المصاريف وسجلها. جداول جديدة فقط، فلا تُمسّ أي بيانات

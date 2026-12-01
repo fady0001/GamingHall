@@ -8,6 +8,7 @@ import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/number_format.dart';
 import '../../../../core/utils/time_format.dart';
 import '../../../../core/widgets/app_dialog.dart';
+import '../../../../core/security/edition.dart';
 import '../../../../core/widgets/adaptive.dart';
 import '../../../../core/widgets/empty_state.dart';
 import '../../../../core/widgets/friendly_error.dart';
@@ -73,7 +74,7 @@ class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
         context,
         'تمت المحاسبة: ${formatMoneyWithUnit(closed.settledTotals!.finalTotal)}',
       );
-      if (settings.autoPrint) {
+      if (settings.autoPrint && Edition.canPrint) {
         final error = await InvoicePrinter.printDirect(closed, settings);
         if (mounted && error != null) {
           showAppSnack(context, error, error: true);
@@ -670,27 +671,31 @@ class _ClosedSidePanel extends StatelessWidget {
         const SizedBox(height: Dimensions.spaceM),
         InvoiceSummaryCard(invoice: invoice, policy: settings.billingPolicy),
         const SizedBox(height: Dimensions.spaceL),
-        SizedBox(
-          height: Dimensions.buttonHeightLarge,
-          child: FilledButton.icon(
-            onPressed: busy ? null : onPrint,
-            icon: busy
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
-                  )
-                : const Icon(Icons.print_rounded),
-            label: const Text('طباعة الفاتورة'),
+        // الطباعة وحفظ PDF وطابعة أخرى: النسخة 3 فقط. النسخ 1 و2 تعرض الفاتورة
+        // على الشاشة بلا أي زر طباعة.
+        if (Edition.canPrint) ...[
+          SizedBox(
+            height: Dimensions.buttonHeightLarge,
+            child: FilledButton.icon(
+              onPressed: busy ? null : onPrint,
+              icon: busy
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : const Icon(Icons.print_rounded),
+              label: const Text('طباعة الفاتورة'),
+            ),
           ),
-        ),
-        const SizedBox(height: Dimensions.spaceS),
-        OutlinedButton.icon(
-          onPressed: busy ? null : onMore,
-          icon: const Icon(Icons.more_horiz_rounded),
-          label: const Text('خيارات أخرى'),
-        ),
-        const SizedBox(height: Dimensions.spaceL),
+          const SizedBox(height: Dimensions.spaceS),
+          OutlinedButton.icon(
+            onPressed: busy ? null : onMore,
+            icon: const Icon(Icons.more_horiz_rounded),
+            label: const Text('خيارات أخرى'),
+          ),
+          const SizedBox(height: Dimensions.spaceL),
+        ],
         Text(
           'الفاتورة المغلقة للقراءة فقط ولا يمكن تعديلها.',
           textAlign: TextAlign.center,

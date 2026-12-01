@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/security/edition.dart';
+
 /// وجهات الشريط الجانبي. `home` = الفواتير (الصفحة الرئيسية).
 enum Destination {
   home,
@@ -29,7 +31,7 @@ extension DestinationX on Destination {
       case Destination.history:
         return 'سجل الفواتير';
       case Destination.inventory:
-        return 'المخزون والجرد';
+        return Edition.hasStockControl ? 'المخزون والجرد' : 'المخزون';
       case Destination.expenses:
         return 'المصاريف';
       case Destination.resources:
@@ -82,6 +84,28 @@ extension DestinationX on Destination {
       case Destination.bookings:
       case Destination.menu:
         return false;
+    }
+  }
+
+  /// هل الصفحة متاحة في النسخة المرخّصة؟ (الحجوزات والمصاريف والتقارير
+  /// والمخزون من النسخة 2 فما فوق).
+  bool get availableInEdition {
+    switch (this) {
+      case Destination.bookings:
+        return Edition.hasBookings;
+      case Destination.inventory:
+        return Edition.hasInventory;
+      case Destination.expenses:
+        return Edition.hasExpenses;
+      case Destination.reports:
+        return Edition.hasReports;
+      case Destination.home:
+      case Destination.devices:
+      case Destination.menu:
+      case Destination.history:
+      case Destination.resources:
+      case Destination.settings:
+        return true;
     }
   }
 

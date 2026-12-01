@@ -32,7 +32,10 @@ class AppShell extends StatelessWidget {
     final isManager = context.select((AuthCubit c) => c.state.isManager);
     final destination = context.watch<NavCubit>().state;
 
-    final effective = (!isManager && destination.managerOnly) ? Destination.home : destination;
+    final effective = ((!isManager && destination.managerOnly) ||
+            !destination.availableInEdition)
+        ? Destination.home
+        : destination;
     if (effective != destination) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) context.read<NavCubit>().go(Destination.home);
@@ -103,10 +106,15 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final loungeName = context.select((SettingsCubit c) => c.state.settings.loungeName);
     final main = Destination.values
-        .where((d) => !d.isAdminSection && (isManager || !d.managerOnly))
+        .where((d) =>
+            !d.isAdminSection &&
+            d.availableInEdition &&
+            (isManager || !d.managerOnly))
         .toList();
     final admin = isManager
-        ? Destination.values.where((d) => d.isAdminSection).toList()
+        ? Destination.values
+            .where((d) => d.isAdminSection && d.availableInEdition)
+            .toList()
         : <Destination>[];
 
     return Container(

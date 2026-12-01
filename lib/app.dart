@@ -10,6 +10,7 @@ import 'core/di/app_services.dart';
 import 'core/di/clock_cubit.dart';
 import 'core/platform/alert_notifier.dart';
 import 'core/platform/window_service.dart';
+import 'core/security/edition.dart';
 import 'core/security/license_lock_page.dart';
 import 'core/security/license_service.dart';
 import 'core/theme/app_colors.dart';
@@ -66,9 +67,13 @@ class _GamingHallAppState extends State<GamingHallApp> {
     final path = await LicenseService.licenseFilePath();
     if (!license.isValid) return _BootResult(license, path, null);
 
+    // النسخة (1/2/3) تُضبط قبل بناء أي خدمة أو صفحة.
+    Edition.tier = license.tier;
+
     final services = await AppServices.create();
     await AlertNotifier.instance.init();
-    services.backup.startAutoBackup();
+    // النسخ التلقائي ميزة النسخة 3 فقط.
+    if (Edition.hasAutoBackup) services.backup.startAutoBackup();
     WindowService.instance.beforeExit = () async {
       services.backup.stopAutoBackup();
       await services.database.close();

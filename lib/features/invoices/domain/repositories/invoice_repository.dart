@@ -1,3 +1,4 @@
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../entities/invoice.dart';
 
 class InvoiceSearchFilter {
@@ -71,5 +72,13 @@ abstract class InvoiceRepository {
   /// يحذف فاتورة مفتوحة فارغة تمامًا (أُنشئت بالخطأ). غير ممكن بعد أي لعب أو طلب.
   Future<void> deleteIfEmpty(int invoiceId);
 
-  Future<List<Invoice>> search(InvoiceSearchFilter filter, {int limit = 300});
+  /// كل الفواتير المطابقة (الأحدث أولًا). [limit] = null: بلا حد.
+  Future<List<Invoice>> search(InvoiceSearchFilter filter, {int? limit});
+
+  /// صفحة من الفواتير المطابقة (الأحدث أولًا) مع العدد الكلي، لترقيم الصفحات.
+  Future<PageResult<Invoice>> searchPage(
+    InvoiceSearchFilter filter, {
+    required int page,
+    required int pageSize,
+  });
 }

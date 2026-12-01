@@ -4,6 +4,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/db_utils.dart';
 import '../../../core/domain/usecases/billing.dart';
 import '../../../core/domain/value_objects/money.dart';
+import '../../../core/domain/value_objects/page_result.dart';
 import '../../../core/utils/arabic_search.dart';
 import '../../../core/utils/time_format.dart';
 import '../../bookings/data/reservation_guard.dart';
@@ -150,11 +151,9 @@ class InvoiceRepositoryImpl implements InvoiceRepository {
   @override
   Stream<Invoice?> watchById(int id) => _db.watch(() => getById(id));
 
-  @override
-  Future<List<Invoice>> search(
-    InvoiceSearchFilter filter, {
-    int limit = 300,
-  }) async {
+  /// شرط البحث (يوم/تاريخ/حالة) كنص SQL ووسائطه.
+  static ({String? where, List<Object?> args}) _searchWhere(
+      InvoiceSearchFilter filter) {
     final where = <String>[];
     final args = <Object?>[];
     if (filter.closedOnly) where.add("status = 'closed'");
@@ -166,30 +165,94 @@ class InvoiceRepositoryImpl implements InvoiceRepository {
       where.add('substr(created_at, 1, 10) = ?');
       args.add(formatDate(filter.date!));
     }
+    return (where: where.isEmpty ? null : where.join(' AND '), args: args);
+  }
 
-    final rows = await _db.raw.query(
+  /// هل يطابق الصف نص البحث (رقم الفاتورة أو جزء من اسم الزبون)؟ نص فارغ = نعم.
+  static bool Function(Map<String, Object?>) _queryMatcher(String query) {
+    final raw = query.trim();
+    if (raw.isEmpty) return (_) => true;
+    final idText = raw.startsWith('#') ? raw.substring(1) : raw;
+    final idQuery = int.tryParse(idText);
+    final q = normalizeForSearch(idText);
+    return (row) =>
+        (idQuery != null && row['id'] == idQuery) ||
+        normalizeForSearch((row['customer_name'] as String?) ?? '').contains(q);
+  }
+
+  @override
+  Future<List<Invoice>> search(
+    InvoiceSearchFilter filter, {
+    int? limit,
+  }) async {
+    final w = _searchWhere(filter);
+    final matches = _queryMatcher(filter.query);
+    final heads = await _db.raw.query(
       'invoices',
-      where: where.isEmpty ? null : where.join(' AND '),
-      whereArgs: args.isEmpty ? null : args,
+      columns: ['id', 'customer_name'],
+      where: w.where,
+      whereArgs: w.where == null ? null : w.args,
       orderBy: 'id DESC',
-      limit: 2000,
     );
-    var invoices = await _assemble(_db.raw, rows);
+    var ids = [
+      for (final r in heads)
+        if (matches(r)) r['id'] as int,
+    ];
+    if (limit != null && ids.length > limit) ids = ids.sublist(0, limit);
+    return _loadByIds(ids);
+  }
 
-    final raw = filter.query.trim();
-    if (raw.isNotEmpty) {
-      final idText = raw.startsWith('#') ? raw.substring(1) : raw;
-      final idQuery = int.tryParse(idText);
-      final q = normalizeForSearch(idText);
-      invoices = invoices
-          .where(
-            (i) =>
-                (idQuery != null && i.id == idQuery) ||
-                normalizeForSearch(i.customerName).contains(q),
-          )
-          .toList();
+  @override
+  Future<PageResult<Invoice>> searchPage(
+    InvoiceSearchFilter filter, {
+    required int page,
+    required int pageSize,
+  }) async {
+    final w = _searchWhere(filter);
+    final matches = _queryMatcher(filter.query);
+    // نجلب رقم واسم كل الفواتير المطابقة فقط (خفيف)، ونبني الصفحة المطلوبة
+    // وحدها كاملة. فلا سقف على عدد الفواتير ولا تُحمَّل كلها دفعة واحدة.
+    final heads = await _db.raw.query(
+      'invoices',
+      columns: ['id', 'customer_name'],
+      where: w.where,
+      whereArgs: w.where == null ? null : w.args,
+      orderBy: 'id DESC',
+    );
+    final ids = [
+      for (final r in heads)
+        if (matches(r)) r['id'] as int,
+    ];
+    final total = ids.length;
+    final safePage = PageResult.clampPage(page, total, pageSize);
+    final from = (safePage - 1) * pageSize;
+    final to = from + pageSize > total ? total : from + pageSize;
+    final items = total == 0 ? <Invoice>[] : await _loadByIds(ids.sublist(from, to));
+    return PageResult<Invoice>(
+      items: items,
+      total: total,
+      page: safePage,
+      pageSize: pageSize,
+    );
+  }
+
+  /// يحمّل الفواتير بأرقامها كاملة (أسطرها). [ids] مرتّبة تنازليًا فتخرج النتيجة
+  /// بالترتيب نفسه. على دفعات حتى لا نتجاوز حد وسائط SQLite.
+  Future<List<Invoice>> _loadByIds(List<int> ids) async {
+    const chunk = 500;
+    final result = <Invoice>[];
+    for (var i = 0; i < ids.length; i += chunk) {
+      final part = ids.sublist(i, i + chunk > ids.length ? ids.length : i + chunk);
+      final marks = List.filled(part.length, '?').join(',');
+      final rows = await _db.raw.query(
+        'invoices',
+        where: 'id IN ($marks)',
+        whereArgs: part,
+        orderBy: 'id DESC',
+      );
+      result.addAll(await _assemble(_db.raw, rows));
     }
-    return invoices.take(limit).toList();
+    return result;
   }
 
   // ---------------------------------------------------------------- الكتابة

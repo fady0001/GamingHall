@@ -303,6 +303,34 @@ class PurchaseInvoice {
   int get hashCode => Object.hash(id, purchasedAt, supplier, invoiceNo, note, discount, lines, payments);
 }
 
+/// ملخّص كل فواتير المشتريات (لا الصفحة المعروضة فقط).
+class PurchaseSummary {
+  /// مجموع المتبقي (غير المدفوع) على كل الفواتير.
+  final Money totalRemaining;
+
+  /// عدد الفواتير التي ما زال عليها مبلغ.
+  final int unpaidCount;
+
+  /// عدد الفواتير المسجّلة بتاريخ اليوم.
+  final int todayCount;
+
+  const PurchaseSummary({
+    this.totalRemaining = Money.zero,
+    this.unpaidCount = 0,
+    this.todayCount = 0,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is PurchaseSummary &&
+      other.totalRemaining == totalRemaining &&
+      other.unpaidCount == unpaidCount &&
+      other.todayCount == todayCount;
+
+  @override
+  int get hashCode => Object.hash(totalRemaining, unpaidCount, todayCount);
+}
+
 /// ما يرسله المدير لإنشاء/تعديل فاتورة.
 class PurchaseInvoiceInput {
   /// null = فاتورة جديدة.

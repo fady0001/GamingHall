@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/domain/value_objects/page_result.dart';
+import '../../../../core/security/edition.dart';
 import '../../../../core/utils/time_format.dart';
 import '../../../menu/domain/entities/menu_category.dart';
 import '../../domain/entities/inventory_models.dart';
@@ -11,22 +13,45 @@ import '../../domain/repositories/inventory_repository.dart';
 
 class InventoryState {
   final List<StockRow> rows;
-  final List<PurchaseInvoice> invoices;
-  final List<StockAdjustment> adjustments;
+
+  /// الصفحة المعروضة من فواتير المشتريات (حسب فلتر التاريخ إن وُجد).
+  final PageResult<PurchaseInvoice> invoicePage;
+
+  /// ملخّص كل فواتير المشتريات (لا الصفحة المعروضة فقط).
+  final PurchaseSummary summary;
+
+  /// فلتر التاريخ على فواتير المشتريات (يومان مشمولان، أو null).
+  final DateTime? invoiceFrom;
+  final DateTime? invoiceTo;
+
+  /// الصفحة المعروضة من سجل التعديلات اليدوية.
+  final PageResult<StockAdjustment> adjustmentPage;
 
   /// جرد اليوم المحفوظ (للتاريخ [countDate]).
   final List<CountRecord> todayCounts;
   final String countDate;
   final bool isLoading;
 
-  const InventoryState({
+  InventoryState({
     this.rows = const [],
-    this.invoices = const [],
-    this.adjustments = const [],
+    PageResult<PurchaseInvoice>? invoicePage,
+    this.summary = const PurchaseSummary(),
+    this.invoiceFrom,
+    this.invoiceTo,
+    PageResult<StockAdjustment>? adjustmentPage,
     this.todayCounts = const [],
     this.countDate = '',
     this.isLoading = true,
-  });
+  })  : invoicePage = invoicePage ?? PageResult<PurchaseInvoice>.empty(),
+        adjustmentPage = adjustmentPage ?? PageResult<StockAdjustment>.empty();
+
+  /// فواتير الصفحة الحالية.
+  List<PurchaseInvoice> get invoices => invoicePage.items;
+
+  /// تعديلات الصفحة الحالية.
+  List<StockAdjustment> get adjustments => adjustmentPage.items;
+
+  bool get hasInvoiceFilter => invoiceFrom != null || invoiceTo != null;
 
   List<StockRow> get tracked => rows.where((r) => r.trackStock).toList();
   List<StockRow> get attention => rows.where((r) => r.needsAttention).toList();
@@ -34,15 +59,14 @@ class InventoryState {
   Money get totalValue =>
       sumMoney(rows.where((r) => r.trackStock).map((r) => r.stockValue));
 
-  /// عدد فواتير المشتريات المسجّلة بتاريخ اليوم.
-  int get invoicesTodayCount {
-    final today = formatDate(DateTime.now());
-    return invoices.where((i) => formatDate(i.purchasedAt) == today).length;
-  }
+  /// عدد فواتير المشتريات المسجّلة بتاريخ اليوم (كل الفواتير).
+  int get invoicesTodayCount => summary.todayCount;
 
-  /// مجموع المتبقي (غير المدفوع) على كل الفواتير.
-  Money get totalRemaining => sumMoney(invoices
-      .map((i) => i.remaining.amount > 0 ? i.remaining : Money.zero));
+  /// مجموع المتبقي (غير المدفوع) على كل الفواتير، لا الصفحة المعروضة فقط.
+  Money get totalRemaining => summary.totalRemaining;
+
+  /// عدد الفواتير التي ما زال عليها مبلغ.
+  int get unpaidInvoiceCount => summary.unpaidCount;
 
   CountRecord? countFor(int itemId) {
     for (final c in todayCounts) {
@@ -53,16 +77,23 @@ class InventoryState {
 
   InventoryState copyWith({
     List<StockRow>? rows,
-    List<PurchaseInvoice>? invoices,
-    List<StockAdjustment>? adjustments,
+    PageResult<PurchaseInvoice>? invoicePage,
+    PurchaseSummary? summary,
+    DateTime? invoiceFrom,
+    DateTime? invoiceTo,
+    bool clearInvoiceRange = false,
+    PageResult<StockAdjustment>? adjustmentPage,
     List<CountRecord>? todayCounts,
     String? countDate,
     bool? isLoading,
   }) =>
       InventoryState(
         rows: rows ?? this.rows,
-        invoices: invoices ?? this.invoices,
-        adjustments: adjustments ?? this.adjustments,
+        invoicePage: invoicePage ?? this.invoicePage,
+        summary: summary ?? this.summary,
+        invoiceFrom: clearInvoiceRange ? null : (invoiceFrom ?? this.invoiceFrom),
+        invoiceTo: clearInvoiceRange ? null : (invoiceTo ?? this.invoiceTo),
+        adjustmentPage: adjustmentPage ?? this.adjustmentPage,
         todayCounts: todayCounts ?? this.todayCounts,
         countDate: countDate ?? this.countDate,
         isLoading: isLoading ?? this.isLoading,
@@ -76,7 +107,16 @@ class InventoryCubit extends Cubit<InventoryState> {
   final bool Function() _isManager;
   final List<StreamSubscription<dynamic>> _subs = [];
   StreamSubscription<List<CountRecord>>? _countsSub;
+  StreamSubscription<PageResult<PurchaseInvoice>>? _invoicesSub;
+  StreamSubscription<PageResult<StockAdjustment>>? _adjustmentsSub;
   String _countDate;
+
+  int _invoicePageNo = 1;
+  int _invoicePageSize = kDefaultPageSize;
+  DateTime? _invoiceFrom;
+  DateTime? _invoiceTo;
+  int _adjustmentPageNo = 1;
+  int _adjustmentPageSize = kDefaultPageSize;
 
   InventoryCubit(this._repository, {bool Function()? isManager})
       : _isManager = isManager ?? (() => true),
@@ -88,15 +128,86 @@ class InventoryCubit extends Cubit<InventoryState> {
       if (!state.isLoading && listEquals(rows, state.rows)) return;
       emit(state.copyWith(rows: rows, isLoading: false));
     }));
-    _subs.add(_repository.watchPurchaseInvoices().listen((list) {
-      if (listEquals(list, state.invoices)) return;
-      emit(state.copyWith(invoices: list));
+    _subs.add(_repository.watchPurchaseSummary().listen((summary) {
+      if (summary == state.summary) return;
+      emit(state.copyWith(summary: summary));
     }));
-    _subs.add(_repository.watchAdjustments().listen((list) {
-      if (listEquals(list, state.adjustments)) return;
-      emit(state.copyWith(adjustments: list));
-    }));
+    _watchInvoices();
+    _watchAdjustments();
     _watchCounts(_countDate);
+  }
+
+  void _watchInvoices() {
+    _invoicesSub?.cancel();
+    _invoicesSub = _repository
+        .watchPurchaseInvoicesPage(
+      page: _invoicePageNo,
+      pageSize: _invoicePageSize,
+      from: _invoiceFrom,
+      to: _invoiceTo,
+    )
+        .listen((result) {
+      // الصفحة قد تُقَصّ (مثلًا بعد حذف فواتير آخر صفحة): نتبع ما رجع فعلًا.
+      _invoicePageNo = result.page;
+      if (result == state.invoicePage) return;
+      emit(state.copyWith(invoicePage: result));
+    });
+  }
+
+  void _watchAdjustments() {
+    _adjustmentsSub?.cancel();
+    _adjustmentsSub = _repository
+        .watchAdjustmentsPage(
+      page: _adjustmentPageNo,
+      pageSize: _adjustmentPageSize,
+    )
+        .listen((result) {
+      _adjustmentPageNo = result.page;
+      if (result == state.adjustmentPage) return;
+      emit(state.copyWith(adjustmentPage: result));
+    });
+  }
+
+  /// ينتقل إلى صفحة من فواتير المشتريات.
+  void setInvoicePage(int page) {
+    if (page < 1) return;
+    _invoicePageNo = page;
+    _watchInvoices();
+  }
+
+  /// يغيّر عدد الفواتير في الصفحة ويعود للصفحة الأولى.
+  void setInvoicePageSize(int size) {
+    if (size < 1) return;
+    _invoicePageSize = size;
+    _invoicePageNo = 1;
+    _watchInvoices();
+  }
+
+  /// فلتر تاريخ فواتير المشتريات: [from] و[to] يومان مشمولان. (null, null)
+  /// يلغي الفلتر. يعود للصفحة الأولى.
+  void setInvoiceRange(DateTime? from, DateTime? to) {
+    _invoiceFrom = from;
+    _invoiceTo = to;
+    _invoicePageNo = 1;
+    emit(state.copyWith(
+      invoiceFrom: from,
+      invoiceTo: to,
+      clearInvoiceRange: from == null && to == null,
+    ));
+    _watchInvoices();
+  }
+
+  void setAdjustmentPage(int page) {
+    if (page < 1) return;
+    _adjustmentPageNo = page;
+    _watchAdjustments();
+  }
+
+  void setAdjustmentPageSize(int size) {
+    if (size < 1) return;
+    _adjustmentPageSize = size;
+    _adjustmentPageNo = 1;
+    _watchAdjustments();
   }
 
   void _watchCounts(String date) {
@@ -119,6 +230,13 @@ class InventoryCubit extends Cubit<InventoryState> {
   void _requireManager() {
     if (!_isManager()) {
       throw StateError('المخزون والجرد من صلاحيات المدير فقط');
+    }
+  }
+
+  /// الجرد اليومي والتعديل اليدوي للمخزون: النسخة 3 فقط.
+  void _requireStockControl() {
+    if (!Edition.hasStockControl) {
+      throw StateError('الجرد والتعديل اليدوي للمخزون غير متاحين في هذه النسخة');
     }
   }
 
@@ -153,6 +271,7 @@ class InventoryCubit extends Cubit<InventoryState> {
     required int delta,
   }) {
     _requireManager();
+    _requireStockControl();
     return _repository.adjustStock(itemId: itemId, delta: delta);
   }
 
@@ -183,6 +302,7 @@ class InventoryCubit extends Cubit<InventoryState> {
 
   Future<int> saveCounts(List<CountEntry> entries) {
     _requireManager();
+    _requireStockControl();
     return _repository.saveCounts(_countDate, entries);
   }
 
@@ -192,6 +312,8 @@ class InventoryCubit extends Cubit<InventoryState> {
       s.cancel();
     }
     _countsSub?.cancel();
+    _invoicesSub?.cancel();
+    _adjustmentsSub?.cancel();
     return super.close();
   }
 }

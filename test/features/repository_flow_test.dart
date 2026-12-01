@@ -213,6 +213,47 @@ void main() {
       final byId = await invoices.search(InvoiceSearchFilter(query: '#${a.id}'));
       expect(byId.map((i) => i.id), [a.id]);
     });
+
+    test('ترقيم صفحات البحث: كل الفواتير ظاهرة بلا سقف، والأقدم في آخر صفحة', () async {
+      final created = <int>[];
+      for (var i = 1; i <= 5; i++) {
+        created.add((await invoices.create('زبون $i')).id);
+      }
+      const all = InvoiceSearchFilter();
+
+      final p1 = await invoices.searchPage(all, page: 1, pageSize: 2);
+      expect(p1.total, 5);
+      expect(p1.pageCount, 3);
+      expect(p1.items.map((i) => i.id), [created[4], created[3]]);
+
+      final p3 = await invoices.searchPage(all, page: 3, pageSize: 2);
+      expect(p3.items.map((i) => i.id), [created[0]]);
+
+      final clamped = await invoices.searchPage(all, page: 99, pageSize: 2);
+      expect(clamped.page, 3);
+
+      // البحث بالاسم والرقم يعمل مع الترقيم.
+      final byName = await invoices.searchPage(
+          const InvoiceSearchFilter(query: 'زبون'),
+          page: 1,
+          pageSize: 50);
+      expect(byName.total, 5);
+      final byId = await invoices.searchPage(
+          InvoiceSearchFilter(query: '#${created[2]}'),
+          page: 1,
+          pageSize: 50);
+      expect(byId.items.map((i) => i.id), [created[2]]);
+
+      final none = await invoices.searchPage(
+          const InvoiceSearchFilter(query: 'غير موجود'),
+          page: 1,
+          pageSize: 50);
+      expect(none.total, 0);
+      expect(none.items, isEmpty);
+
+      // search القديمة تعيد الكل بلا سقف.
+      expect((await invoices.search(all)).length, 5);
+    });
   });
 
   group('أيام العمل', () {

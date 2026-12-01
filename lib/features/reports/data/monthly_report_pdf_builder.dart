@@ -103,42 +103,17 @@ class MonthlyReportPdfBuilder {
     d.row('صيانة', _m(r.maintenance));
     d.row('رواتب', _m(r.salaries));
     d.row('مستلزمات صالة', _m(r.supplies));
-    d.row('إجمالي مصاريف التشغيل', _m(r.operatingExpenses),
-        bold: true, band: true);
+    d.row('إجمالي المصاريف', _m(r.totalExpenses), bold: true, band: true);
 
     d.gap(8);
-    final profit = r.operatingProfit;
-    d.row('ربح التشغيل', _m(profit),
+    final profit = r.netProfit;
+    d.row('صافي الربح', _m(profit),
         bold: true,
         size: 28,
         band: true,
         valueColor: profit < 0 ? _Doc.red : _Doc.green);
-    d.note('ربح التشغيل = إجمالي الإيراد − مصاريف التشغيل.');
-
-    // ── 3) المسحوبات والاحتياطي ──
-    d.gap(10);
-    d.section('المسحوبات والاحتياطي');
-    d.row('المسحوبات', _m(r.withdrawals), bold: true);
-    for (final w in r.withdrawers) {
-      d.row(
-        w.count > 1 ? '${w.name}  (${w.count} سحبات)' : w.name,
-        _m(w.amount),
-        indent: 22,
-        size: 19,
-        labelColor: _Doc.grey,
-      );
-    }
-    d.row('الاحتياطي (وُضع هذا الشهر)', _m(r.reserve), bold: true);
+    d.note('صافي الربح = إجمالي الإيراد − إجمالي المصاريف.');
     d.gap(6);
-    final net = r.netAfterDistributions;
-    d.row('الصافي بعد المسحوبات والاحتياطي', _m(net),
-        bold: true,
-        size: 28,
-        band: true,
-        valueColor: net < 0 ? _Doc.red : _Doc.green);
-    d.gap(6);
-    d.row('رصيد الاحتياطي التراكمي', _m(r.reserveBalance),
-        size: 19, labelColor: _Doc.grey);
     d.row('مشتريات غير مسدّدة (غير مخصومة من الربح)', _m(r.unpaidPurchases),
         size: 19, labelColor: _Doc.grey);
 

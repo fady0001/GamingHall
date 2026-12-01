@@ -7,6 +7,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/db_utils.dart';
 import '../../../core/domain/validation_exception.dart';
 import '../../../core/domain/value_objects/money.dart';
+import '../../../core/domain/value_objects/page_result.dart';
 import '../../../core/utils/time_format.dart';
 import '../domain/entities/buffet_payment.dart';
 import '../domain/entities/expense.dart';
@@ -24,7 +25,6 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
         amount: Money(_int(r['amount'])),
         description: (r['description'] as String?) ?? '',
         date: parseDbTime(r['expense_date']),
-        withdrawer: r['withdrawer'] as String?,
         createdAt: parseDbTime(r['created_at']),
         updatedAt: parseDbTime(r['updated_at']),
       );
@@ -114,7 +114,7 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
   }
 
   @override
-  Stream<List<ExpenseLogEntry>> watchLog({int limit = 300}) {
+  Stream<List<ExpenseLogEntry>> watchLog({int? limit}) {
     return _db.watch(() async {
       final rows = await _db.raw.query(
         'expense_log',
@@ -126,18 +126,30 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
   }
 
   @override
-  Stream<List<String>> watchWithdrawerNames() {
+  Stream<PageResult<ExpenseLogEntry>> watchLogPage({
+    required int page,
+    required int pageSize,
+  }) {
     return _db.watch(() async {
-      final rows = await _db.raw.rawQuery('''
-        SELECT withdrawer, MAX(expense_date) AS last_date
-        FROM expenses
-        WHERE kind = 'withdrawals' AND is_deleted = 0
-          AND withdrawer IS NOT NULL AND withdrawer != ''
-        GROUP BY withdrawer
-        ORDER BY last_date DESC
-        LIMIT 20
-      ''');
-      return [for (final r in rows) r['withdrawer'] as String];
+      final countRow = (await _db.raw
+              .rawQuery('SELECT COUNT(*) AS c FROM expense_log'))
+          .first;
+      final total = _int(countRow['c']);
+      final safePage = PageResult.clampPage(page, total, pageSize);
+      final rows = total == 0
+          ? const <Map<String, Object?>>[]
+          : await _db.raw.query(
+              'expense_log',
+              orderBy: 'logged_at DESC, id DESC',
+              limit: pageSize,
+              offset: (safePage - 1) * pageSize,
+            );
+      return PageResult<ExpenseLogEntry>(
+        items: rows.map(_toLog).toList(),
+        total: total,
+        page: safePage,
+        pageSize: pageSize,
+      );
     });
   }
 
@@ -152,7 +164,6 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
         'amount': i.amount.amount,
         'description': i.description,
         'date': formatDate(i.date),
-        'withdrawer': i.withdrawer,
       };
 
   static Map<String, Object?> _snapshotOfRow(Map<String, Object?> r) => {
@@ -160,7 +171,6 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
         'amount': _int(r['amount']),
         'description': (r['description'] as String?) ?? '',
         'date': formatDate(parseDbTime(r['expense_date'])),
-        'withdrawer': r['withdrawer'],
       };
 
   /// اسم المدير الذي يُكتب في السجل.
@@ -200,7 +210,6 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
         'amount': clean.amount.amount,
         'description': clean.description,
         'expense_date': dbTime(clean.date),
-        'withdrawer': clean.withdrawer,
         'is_deleted': 0,
         'created_at': now,
         'updated_at': now,
@@ -245,7 +254,6 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
           'amount': clean.amount.amount,
           'description': clean.description,
           'expense_date': dbTime(clean.date),
-          'withdrawer': clean.withdrawer,
           'updated_at': dbTime(DateTime.now()),
         },
         where: 'id = ?',

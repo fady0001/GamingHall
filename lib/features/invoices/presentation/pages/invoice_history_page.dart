@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/domain/entities/billing_policy.dart';
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/dimensions.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -14,6 +15,7 @@ import '../../../../core/widgets/app_card.dart';
 import '../../../../core/widgets/adaptive.dart';
 import '../../../../core/widgets/empty_state.dart';
 import '../../../../core/widgets/page_header.dart';
+import '../../../../core/widgets/pagination_bar.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../days/domain/entities/work_day.dart';
@@ -45,9 +47,18 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
   StreamSubscription<List<WorkDaySummary>>? _daysSub;
   List<WorkDaySummary>? _days;
 
-  List<Invoice> _results = const [];
+  /// الصفحة الحالية من الفواتير (من قاعدة البيانات، مع العدد الكلي).
+  PageResult<Invoice>? _result;
+  int _page = 1;
+  int _pageSize = kDefaultPageSize;
   bool _loading = true;
   int _requestId = 0;
+
+  /// ترقيم صفحات قائمة أيام العمل (محلي: كل الأيام محمّلة وصفوفها خفيفة).
+  int _daysPage = 1;
+  static const int _daysPageSize = 50;
+
+  List<Invoice> get _results => _result?.items ?? const <Invoice>[];
 
   bool get _searching => _query.text.trim().isNotEmpty;
 
@@ -82,7 +93,10 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
     super.dispose();
   }
 
-  Future<void> _reload() async {
+  /// يعيد تحميل الصفحة الحالية. [resetPage] عند تغيير الفلتر (يوم/بحث) فنبدأ
+  /// من الصفحة الأولى.
+  Future<void> _reload({bool resetPage = false}) async {
+    if (resetPage) _page = 1;
     final mine = ++_requestId;
     if (!_searching && _dayId == null) {
       // لم يُحدَّد يوم بعد (أول تشغيل) → ننتظر اليوم الحالي.
@@ -94,10 +108,13 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
       query: _query.text,
     );
     try {
-      final list = await context.read<InvoicesCubit>().search(filter);
+      final result = await context
+          .read<InvoicesCubit>()
+          .searchPage(filter, page: _page, pageSize: _pageSize);
       if (!mounted || mine != _requestId) return;
       setState(() {
-        _results = list;
+        _result = result;
+        _page = result.page;
         _loading = false;
       });
     } catch (_) {
@@ -108,7 +125,8 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
   void _onQueryChanged(String _) {
     setState(() {});
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), _reload);
+    _debounce = Timer(
+        const Duration(milliseconds: 250), () => _reload(resetPage: true));
   }
 
   /// اختيار تاريخ من أيام العمل المسجّلة فقط: يصفّي القائمة ويفتح اليوم المطابق.
@@ -135,17 +153,21 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
     final match = all.where((s) => s.day.dateKey == formatDate(picked)).toList();
     setState(() {
       _date = picked;
+      _daysPage = 1;
       _query.clear();
       if (match.isNotEmpty) _dayId = match.first.day.id;
     });
-    _reload();
+    _reload(resetPage: true);
   }
 
-  void _clearDateFilter() => setState(() => _date = null);
+  void _clearDateFilter() => setState(() {
+        _date = null;
+        _daysPage = 1;
+      });
 
   void _clearFilters() {
     setState(_query.clear);
-    _reload();
+    _reload(resetPage: true);
   }
 
   @override
@@ -183,7 +205,7 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
                         : IconButton(
                             onPressed: () {
                               setState(_query.clear);
-                              _reload();
+                              _reload(resetPage: true);
                             },
                             icon: const Icon(Icons.close_rounded),
                           ),
@@ -214,7 +236,10 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      SizedBox(height: 150, child: _daysList(isManager)),
+                      SizedBox(
+                        height: _visibleDays.length > _daysPageSize ? 210 : 150,
+                        child: _daysList(isManager),
+                      ),
                       const SizedBox(height: Dimensions.spaceM),
                       Expanded(child: _invoicesList(policy, isManager)),
                     ],
@@ -245,25 +270,49 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
             : 'لا توجد فواتير في هذا اليوم',
       );
     }
-    return ListView.separated(
-      itemCount: _results.length,
-      separatorBuilder: (_, __) => const SizedBox(height: Dimensions.spaceS),
-      itemBuilder: (context, i) {
-        final invoice = _results[i];
-        return _HistoryTile(
-          invoice: invoice,
-          total: invoice.totalsAt(DateTime.now(), policy).finalTotal,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => InvoiceDetailPage(invoiceId: invoice.id),
-            ),
+    final result = _result!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ListView.separated(
+            itemCount: _results.length,
+            separatorBuilder: (_, __) => const SizedBox(height: Dimensions.spaceS),
+            itemBuilder: (context, i) {
+              final invoice = _results[i];
+              return _HistoryTile(
+                invoice: invoice,
+                total: invoice.totalsAt(DateTime.now(), policy).finalTotal,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => InvoiceDetailPage(invoiceId: invoice.id),
+                  ),
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+        PaginationBar.of(
+          result,
+          onPageChanged: (p) {
+            setState(() => _page = p);
+            _reload();
+          },
+          onPageSizeChanged: (size) {
+            setState(() => _pageSize = size);
+            _reload(resetPage: true);
+          },
+        ),
+      ],
     );
   }
 
   Widget _daysList(bool isManager) {
+    final allDays = _visibleDays;
+    final daysPageCount = PageResult.pageCountFor(allDays.length, _daysPageSize);
+    final daysPage = _daysPage < 1
+        ? 1
+        : (_daysPage > daysPageCount ? daysPageCount : _daysPage);
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -295,7 +344,10 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
           Expanded(
             child: Builder(
               builder: (context) {
-                final days = _visibleDays;
+                final days = allDays
+                    .skip((daysPage - 1) * _daysPageSize)
+                    .take(_daysPageSize)
+                    .toList();
                 if (_days == null) {
                   return const Center(child: CircularProgressIndicator());
                 }
@@ -315,7 +367,7 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
                           _dayId = s.day.id;
                           _query.clear();
                         });
-                        _reload();
+                        _reload(resetPage: true);
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -369,6 +421,16 @@ class _InvoiceHistoryPageState extends State<InvoiceHistoryPage> {
                   },
                 );
               },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: Dimensions.spaceXS),
+            child: PaginationBar(
+              page: daysPage,
+              pageSize: _daysPageSize,
+              total: allDays.length,
+              compact: true,
+              onPageChanged: (p) => setState(() => _daysPage = p),
             ),
           ),
         ],

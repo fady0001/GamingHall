@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gaming_hall/core/database/app_database.dart';
+import 'package:gaming_hall/core/database/schema.dart';
 import 'package:gaming_hall/core/domain/validation_exception.dart';
 import 'package:gaming_hall/core/domain/value_objects/money.dart';
 import 'package:gaming_hall/core/utils/month_names.dart';
@@ -19,14 +20,12 @@ void main() {
     int amount = 50000,
     String description = 'تصليح مكيف',
     DateTime? date,
-    String? withdrawer,
   }) =>
       ExpenseInput(
         kind: kind,
         amount: Money(amount),
         description: description,
         date: date ?? today,
-        withdrawer: withdrawer,
       );
 
   Future<List<Expense>> month(int y, int m) => repo.watchMonth(y, m).first;
@@ -67,41 +66,15 @@ void main() {
     expect(entries.first.after!['amount'], 50000);
   });
 
-  test('المسحوبات تتطلب اسم الساحب ويُحفظ اسمه', () async {
-    await expectLater(
-      repo.add(input(kind: ExpenseKind.withdrawals, description: '')),
-      throwsA(isA<ValidationException>()
-          .having((e) => e.message, 'message', ExpenseErrors.withdrawer)),
-    );
-    await expectLater(
-      repo.add(input(
-          kind: ExpenseKind.withdrawals, description: '', withdrawer: '   ')),
-      throwsA(isA<ValidationException>()),
-    );
-
-    await repo.add(input(
-      kind: ExpenseKind.withdrawals,
-      description: '',
-      withdrawer: ' أبو خالد ',
-    ));
-    final saved = (await month(today.year, today.month)).single;
-    expect(saved.withdrawer, 'أبو خالد');
-    expect(await repo.watchWithdrawerNames().first, ['أبو خالد']);
-  });
-
-  test('اسم الساحب لا يُحفظ لغير المسحوبات', () async {
-    await repo.add(input(withdrawer: 'شخص'));
-    final saved = (await month(today.year, today.month)).single;
-    expect(saved.withdrawer, isNull);
-  });
-
-  test('الوصف إلزامي إلا للمسحوبات والاحتياطي', () async {
-    await expectLater(
-      repo.add(input(kind: ExpenseKind.salaries, description: '  ')),
-      throwsA(isA<ValidationException>()),
-    );
-    await repo.add(input(kind: ExpenseKind.reserve, description: ''));
-    expect(await month(today.year, today.month), hasLength(1));
+  test('الوصف إلزامي لكل أنواع المصاريف', () async {
+    for (final kind in ExpenseKind.values) {
+      await expectLater(
+        repo.add(input(kind: kind, description: '  ')),
+        throwsA(isA<ValidationException>()
+            .having((e) => e.message, 'message', ExpenseErrors.description)),
+      );
+    }
+    expect(await month(today.year, today.month), isEmpty);
   });
 
   test('المبلغ الصفري أو التاريخ المستقبلي مرفوضان', () async {
@@ -156,33 +129,46 @@ void main() {
     expect(input(amount: 0).validate(), ExpenseErrors.amount);
     expect(input(kind: ExpenseKind.salaries, description: ' ').validate(),
         ExpenseErrors.description);
-    expect(
-      input(kind: ExpenseKind.withdrawals, description: '').validate(),
-      ExpenseErrors.withdrawer,
-    );
-    expect(
-      input(kind: ExpenseKind.withdrawals, description: '', withdrawer: ' ')
-          .validate(),
-      ExpenseErrors.withdrawer,
-    );
-    expect(
-      input(kind: ExpenseKind.withdrawals, description: '', withdrawer: 'سامر')
-          .validate(),
-      isNull,
-    );
     expect(input(date: today.add(const Duration(days: 1))).validate(),
         ExpenseErrors.futureDate);
   });
 
-  test('sanitized ينظّف الفراغات ويحذف الساحب لغير المسحوبات', () {
-    final w = input(
-      kind: ExpenseKind.withdrawals,
-      description: '  ',
-      withdrawer: ' أبو خالد ',
-    ).sanitized();
-    expect(w.withdrawer, 'أبو خالد');
-    expect(w.description, '');
-    expect(input(withdrawer: 'شخص').sanitized().withdrawer, isNull);
+  test('sanitized ينظّف الفراغات ويحذف الوقت من التاريخ', () {
+    final c = input(description: '  تصليح  ', date: DateTime(2026, 10, 5, 14, 30))
+        .sanitized();
+    expect(c.description, 'تصليح');
+    expect(c.date, DateTime(2026, 10, 5));
+  });
+
+  test('الترقية إلى الإصدار 9 تحذف المسحوبات والاحتياطي وسجلها وتبقي الباقي', () async {
+    const stamp = '2026-10-05T10:00:00.000';
+    Future<int> insertExpense(String kind, int amount) => db.raw.insert('expenses', {
+          'kind': kind,
+          'amount': amount,
+          'description': 'x',
+          'expense_date': stamp,
+          'is_deleted': 0,
+          'created_at': stamp,
+          'updated_at': stamp,
+        });
+    final keep = await insertExpense('maintenance', 1000);
+    final withdrawal = await insertExpense('withdrawals', 2000);
+    final reserve = await insertExpense('reserve', 3000);
+    for (final id in [keep, withdrawal, reserve]) {
+      await db.raw.insert('expense_log', {
+        'expense_id': id,
+        'action': 'add',
+        'actor': 'm',
+        'logged_at': stamp,
+      });
+    }
+
+    await AppSchema.upgrade(db.raw, 8, 9);
+
+    final left = await db.raw.query('expenses');
+    expect(left.single['id'], keep);
+    final logs = await db.raw.query('expense_log');
+    expect(logs.single['expense_id'], keep);
   });
 
   test('أسماء الأشهر بالشامي', () {
@@ -190,5 +176,23 @@ void main() {
     expect(shamiMonthName(2), 'شباط');
     expect(shamiMonthName(12), 'كانون الأول');
     expect(monthLabel(2026, 11), 'تشرين الثاني 2026');
+  });
+
+  test('ترقيم سجل التعديلات: كل الصفحات بالترتيب ولا يضيع الأقدم', () async {
+    for (var i = 1; i <= 5; i++) {
+      await repo.add(input(description: 'مصروف $i'));
+    }
+    final p1 = await repo.watchLogPage(page: 1, pageSize: 2).first;
+    expect(p1.total, 5);
+    expect(p1.pageCount, 3);
+    expect(p1.items, hasLength(2));
+    expect(p1.items.first.after!['description'], 'مصروف 5'); // الأحدث أولًا
+
+    final p3 = await repo.watchLogPage(page: 3, pageSize: 2).first;
+    expect(p3.items, hasLength(1));
+    expect(p3.items.single.after!['description'], 'مصروف 1'); // الأقدم ظاهر
+
+    final clamped = await repo.watchLogPage(page: 99, pageSize: 2).first;
+    expect(clamped.page, 3);
   });
 }

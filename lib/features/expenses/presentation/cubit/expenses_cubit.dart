@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/domain/validation_exception.dart';
 import '../../../../core/domain/value_objects/money.dart';
+import '../../../../core/domain/value_objects/page_result.dart';
 import '../../domain/entities/buffet_payment.dart';
 import '../../domain/entities/expense.dart';
 import '../../domain/repositories/expense_repository.dart';
@@ -20,22 +21,25 @@ class ExpensesState {
 
   /// غير المسدَّد من فواتير المشتريات حتى نهاية الشهر المعروض.
   final Money buffetUnpaid;
-  final List<ExpenseLogEntry> log;
-  final List<String> withdrawerNames;
+
+  /// الصفحة المعروضة من سجل التعديلات.
+  final PageResult<ExpenseLogEntry> logPage;
 
   /// true حتى تصل مصاريف الشهر المعروض.
   final bool isLoading;
 
-  const ExpensesState({
+  ExpensesState({
     required this.year,
     required this.month,
     this.expenses = const [],
     this.buffetPayments = const [],
     this.buffetUnpaid = Money.zero,
-    this.log = const [],
-    this.withdrawerNames = const [],
+    PageResult<ExpenseLogEntry>? logPage,
     this.isLoading = true,
-  });
+  }) : logPage = logPage ?? PageResult<ExpenseLogEntry>.empty();
+
+  /// عناصر الصفحة الحالية من سجل التعديلات.
+  List<ExpenseLogEntry> get log => logPage.items;
 
   bool get isCurrentMonth {
     final now = DateTime.now();
@@ -62,8 +66,7 @@ class ExpensesState {
     List<Expense>? expenses,
     List<BuffetPayment>? buffetPayments,
     Money? buffetUnpaid,
-    List<ExpenseLogEntry>? log,
-    List<String>? withdrawerNames,
+    PageResult<ExpenseLogEntry>? logPage,
     bool? isLoading,
   }) =>
       ExpensesState(
@@ -72,8 +75,7 @@ class ExpensesState {
         expenses: expenses ?? this.expenses,
         buffetPayments: buffetPayments ?? this.buffetPayments,
         buffetUnpaid: buffetUnpaid ?? this.buffetUnpaid,
-        log: log ?? this.log,
-        withdrawerNames: withdrawerNames ?? this.withdrawerNames,
+        logPage: logPage ?? this.logPage,
         isLoading: isLoading ?? this.isLoading,
       );
 }
@@ -87,6 +89,9 @@ class ExpensesCubit extends Cubit<ExpensesState> {
   StreamSubscription<List<Expense>>? _monthSub;
   StreamSubscription<List<BuffetPayment>>? _buffetSub;
   StreamSubscription<Money>? _unpaidSub;
+  StreamSubscription<PageResult<ExpenseLogEntry>>? _logSub;
+  int _logPageNo = 1;
+  int _logPageSize = kDefaultPageSize;
   bool _expensesLoaded = false;
   bool _buffetLoaded = false;
 
@@ -96,15 +101,35 @@ class ExpensesCubit extends Cubit<ExpensesState> {
           year: DateTime.now().year,
           month: DateTime.now().month,
         )) {
-    _subs.add(_repository.watchLog().listen((list) {
-      if (listEquals(list, state.log)) return;
-      emit(state.copyWith(log: list));
-    }));
-    _subs.add(_repository.watchWithdrawerNames().listen((list) {
-      if (listEquals(list, state.withdrawerNames)) return;
-      emit(state.copyWith(withdrawerNames: list));
-    }));
+    _watchLog();
     _watchMonth(state.year, state.month);
+  }
+
+  void _watchLog() {
+    _logSub?.cancel();
+    _logSub = _repository
+        .watchLogPage(page: _logPageNo, pageSize: _logPageSize)
+        .listen((result) {
+      // الصفحة قد تُقَصّ إن قلّ عدد العناصر: نتبع ما رجع فعلًا.
+      _logPageNo = result.page;
+      if (result == state.logPage) return;
+      emit(state.copyWith(logPage: result));
+    });
+  }
+
+  /// ينتقل إلى صفحة من سجل التعديلات.
+  void setLogPage(int page) {
+    if (page < 1) return;
+    _logPageNo = page;
+    _watchLog();
+  }
+
+  /// يغيّر عدد عناصر الصفحة ويعود للصفحة الأولى.
+  void setLogPageSize(int size) {
+    if (size < 1) return;
+    _logPageSize = size;
+    _logPageNo = 1;
+    _watchLog();
   }
 
   void _watchMonth(int year, int month) {
@@ -188,6 +213,7 @@ class ExpensesCubit extends Cubit<ExpensesState> {
     _monthSub?.cancel();
     _buffetSub?.cancel();
     _unpaidSub?.cancel();
+    _logSub?.cancel();
     return super.close();
   }
 }
