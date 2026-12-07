@@ -13,8 +13,8 @@ import '../../../../core/utils/time_format.dart';
 import '../../../../core/widgets/app_dialog.dart';
 import '../../../../core/widgets/snackbars.dart';
 
-/// النسخ الاحتياطي والأرشفة والاستعادة. النسخ التلقائي يعمل كل 24 ساعة في مجلد
-/// المستندات، والأرشفة التلقائية كل شهر، ويمكن للمدير أخذ نسخة أو أرشيف يدويًا.
+/// النسخ الاحتياطي والاستعادة. النسخ التلقائي يعمل كل 24 ساعة في مجلد
+/// المستندات، ويمكن للمدير أخذ نسخة يدويًا.
 class BackupSection extends StatefulWidget {
   const BackupSection({super.key});
 
@@ -24,7 +24,6 @@ class BackupSection extends StatefulWidget {
 
 class _BackupSectionState extends State<BackupSection> {
   DateTime? _last;
-  DateTime? _lastArchive;
   String? _folder;
   bool _busy = false;
 
@@ -38,10 +37,8 @@ class _BackupSectionState extends State<BackupSection> {
     final service = context.read<BackupService>();
     final last = await service.lastBackupTime();
     final folder = (await service.activeBackupDirectory()).path;
-    final archive = await service.lastArchiveTime();
     if (mounted) setState(() {
       _last = last;
-      _lastArchive = archive;
       _folder = folder;
     });
   }
@@ -54,19 +51,6 @@ class _BackupSectionState extends State<BackupSection> {
     if (!mounted) return;
     setState(() => _busy = false);
     _report(result);
-    _refresh();
-  }
-
-  Future<void> _archiveNow() async {
-    setState(() => _busy = true);
-    final result = await context.read<BackupService>().archiveNow();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (result.success) {
-      showAppSnack(context, 'تمت الأرشفة: ${result.filePath}');
-    } else {
-      showAppSnack(context, result.errorMessage ?? 'فشلت الأرشفة', error: true);
-    }
     _refresh();
   }
 
@@ -158,9 +142,8 @@ class _BackupSectionState extends State<BackupSection> {
 
   @override
   Widget build(BuildContext context) {
-    // النسخ التلقائي والأرشفة الشهرية: النسخة 3 فقط. النسخ 1 و2 يدوي فقط.
+    // النسخ التلقائي: النسخة 3 فقط. النسخ 1 و2 يدوي فقط.
     final auto = Edition.hasAutoBackup;
-    final archive = Edition.hasArchive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -179,20 +162,6 @@ class _BackupSectionState extends State<BackupSection> {
           textDirection: TextDirection.ltr,
           style: AppTextStyles.bodySmall(),
         ),
-        if (archive) ...[
-          const SizedBox(height: Dimensions.spaceS),
-          Text(
-            _lastArchive == null
-                ? 'الأرشيف: لم تتم أي أرشفة بعد.'
-                : 'آخر أرشفة: ${formatDateTime(_lastArchive!)}',
-            style: AppTextStyles.bodyLarge(),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'تُحفظ نسخة أرشيف كاملة تلقائيًا كل شهر في مجلد Archive داخل مجلد النسخ، ولا تُحذف أبدًا.',
-            style: AppTextStyles.bodySmall(),
-          ),
-        ],
         const SizedBox(height: Dimensions.spaceM),
         Wrap(
           spacing: Dimensions.spaceS,
@@ -213,12 +182,6 @@ class _BackupSectionState extends State<BackupSection> {
               icon: const Icon(Icons.usb_rounded),
               label: const Text('نسخ إلى مجلد أو فلاشة'),
             ),
-            if (archive)
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _archiveNow,
-                icon: const Icon(Icons.inventory_2_rounded),
-                label: const Text('أرشفة الآن'),
-              ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _restore,
               icon: const Icon(Icons.restore_rounded),

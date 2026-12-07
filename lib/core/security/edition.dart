@@ -7,7 +7,7 @@ enum LicenseTier {
   /// 2 — متوسطة: الأساسية + الحجوزات والمصاريف والتقارير والمخزون والمشتريات.
   standard(2, 'متوسطة'),
 
-  /// 3 — كاملة: كل شيء، بما فيه طباعة الفاتورة والرقابة والأرشفة والنسخ التلقائي.
+  /// 3 — كاملة: كل شيء، بما فيه طباعة الفاتورة والرقابة والنسخ التلقائي.
   full(3, 'كاملة');
 
   final int level;
@@ -46,6 +46,5 @@ class Edition {
   static bool get hasStockControl => _isFull;
   static bool get hasExpenseLog => _isFull;
   static bool get hasMonthlyReport => _isFull;
-  static bool get hasArchive => _isFull;
   static bool get hasAutoBackup => _isFull;
 }

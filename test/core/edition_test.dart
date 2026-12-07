@@ -22,7 +22,6 @@ void main() {
     expect(Edition.hasStockControl, isFalse);
     expect(Edition.hasExpenseLog, isFalse);
     expect(Edition.hasMonthlyReport, isFalse);
-    expect(Edition.hasArchive, isFalse);
     expect(Edition.hasAutoBackup, isFalse);
   });
 
@@ -36,7 +35,6 @@ void main() {
     expect(Edition.hasStockControl, isFalse);
     expect(Edition.hasExpenseLog, isFalse);
     expect(Edition.hasMonthlyReport, isFalse);
-    expect(Edition.hasArchive, isFalse);
     expect(Edition.hasAutoBackup, isFalse);
   });
 
@@ -46,7 +44,6 @@ void main() {
     expect(Edition.hasStockControl, isTrue);
     expect(Edition.hasExpenseLog, isTrue);
     expect(Edition.hasMonthlyReport, isTrue);
-    expect(Edition.hasArchive, isTrue);
     expect(Edition.hasAutoBackup, isTrue);
     expect(Edition.hasBookings && Edition.hasReports && Edition.hasExpenses && Edition.hasInventory, isTrue);
   });

@@ -30,9 +30,6 @@ class BackupResult {
 ///
 /// - مجلد النسخ الذي يختاره المدير يُحفظ في الإعدادات ويُستخدم للنسخ التلقائي.
 /// - لكل نسخة ملف بجانبها `.sha256` فيه بصمة الملف؛ تُفحص قبل أي استعادة.
-/// - **الأرشيف**: قاعدة البيانات تبقى ملفًا واحدًا. كل [archiveEveryMonths]
-///   (شهر واحد) تُحفظ نسخة كاملة منفصلة في مجلد `Archive` بجانب النسخ ولا تُحذف
-///   أبدًا (النسخ التلقائية العادية تبقى آخر 30 فقط). وللمدير زر "أرشفة الآن".
 class BackupService {
   BackupService(this._db);
 
@@ -45,11 +42,6 @@ class BackupService {
   static const String _fileExt = '.db';
 
   static const String _kFolderKey = 'backup_folder';
-  static const String _kArchiveKey = 'last_archive_at';
-  static const String _archiveDirName = 'Archive';
-
-  /// كل كم شهرًا تُحفظ نسخة أرشيف كاملة تلقائيًا (1 = كل شهر).
-  static const int archiveEveryMonths = 1;
   static const String _checksumExt = '.sha256';
 
   Timer? _timer;
@@ -184,91 +176,11 @@ class BackupService {
   }
 
   Future<void> _autoIfDue() async {
-    // النسخ والأرشفة التلقائية ميزة النسخة 3 فقط (النسخ 1 و2 يدوي فقط).
+    // النسخ التلقائي ميزة النسخة 3 فقط (النسخ 1 و2 يدوي فقط).
     if (!Edition.hasAutoBackup) return;
     final last = await lastBackupTime();
     if (last == null || DateTime.now().difference(last) >= _autoInterval) {
       await runBackup(trigger: BackupTrigger.automatic);
-    }
-    await _archiveIfDue();
-  }
-
-  static DateTime _addMonths(DateTime d, int months) {
-    final total = d.month - 1 + months;
-    final year = d.year + total ~/ 12;
-    final month = total % 12 + 1;
-    final day = d.day > 28 ? 28 : d.day;
-    return DateTime(year, month, day, d.hour, d.minute);
-  }
-
-  /// وقت آخر أرشفة (تلقائية أو يدوية)، أو null إن لم تحدث بعد.
-  Future<DateTime?> lastArchiveTime() async {
-    try {
-      final raw = await SettingsStore.readValue(_db.raw, _kArchiveKey);
-      return raw == null ? null : DateTime.tryParse(raw);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// أرشفة يدوية الآن (زر المدير). عند نجاحها يبدأ عدّ الشهر التلقائي من جديد.
-  Future<BackupResult> archiveNow() async {
-    if (!Edition.hasArchive) {
-      return const BackupResult.failure('الأرشفة غير متاحة في هذه النسخة.');
-    }
-    final result = await runArchive();
-    if (result.success) {
-      try {
-        await SettingsStore.writeValue(
-            _db.raw, _kArchiveKey, DateTime.now().toIso8601String());
-      } catch (_) {}
-    }
-    return result;
-  }
-
-  /// أول تشغيل: يبدأ عدّاد الأرشيف من الآن. بعدها ينشئ أرشيفًا كل
-  /// [archiveEveryMonths] أشهر. الأرشيف نسخة كاملة، لا يُحذف تلقائيًا.
-  Future<void> _archiveIfDue() async {
-    try {
-      final raw = await SettingsStore.readValue(_db.raw, _kArchiveKey);
-      final now = DateTime.now();
-      final last = raw == null ? null : DateTime.tryParse(raw);
-      if (last == null) {
-        await SettingsStore.writeValue(_db.raw, _kArchiveKey, now.toIso8601String());
-        return;
-      }
-      if (now.isBefore(_addMonths(last, archiveEveryMonths))) return;
-      final result = await runArchive();
-      if (result.success) {
-        await SettingsStore.writeValue(_db.raw, _kArchiveKey, now.toIso8601String());
-      }
-    } catch (_) {
-      // نعيد المحاولة في الفحص القادم.
-    }
-  }
-
-  /// ينشئ نسخة أرشيف كاملة الآن في `<مجلد النسخ>/Archive` (لا تُحذف تلقائيًا).
-  Future<BackupResult> runArchive() async {
-    try {
-      if (!Edition.hasArchive) {
-        return const BackupResult.failure('الأرشفة غير متاحة في هذه النسخة.');
-      }
-      if (!_db.isOpen) return const BackupResult.failure('قاعدة البيانات غير مفتوحة.');
-      final base = (await activeBackupDirectory()).path;
-      final folder = p.join(base, _archiveDirName);
-      await Directory(folder).create(recursive: true);
-
-      final d = DateTime.now();
-      String two(int v) => v.toString().padLeft(2, '0');
-      final target = p.join(
-          folder, 'GamingHall_archive_${d.year}-${two(d.month)}-${two(d.day)}$_fileExt');
-      await _db.exportTo(target);
-      final hash = await _sha256Of(target);
-      await File('$target$_checksumExt')
-          .writeAsString('$hash  ${p.basename(target)}\n', flush: true);
-      return BackupResult.success(target);
-    } catch (e) {
-      return BackupResult.failure('فشل إنشاء نسخة الأرشيف: $e');
     }
   }
 
